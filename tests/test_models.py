@@ -1,7 +1,10 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from book_builder.models import AgeRange, TrimSize
+from book_builder.metadata import load_metadata
+from book_builder.models import AgeRange, BookMetadata, TrimSize
 
 
 def test_valid_trim_size():
@@ -49,3 +52,29 @@ def test_reversed_age_range():
 def test_negative_age():
     with pytest.raises(ValidationError):
         AgeRange(minimum=-1, maximum=8)
+
+
+@pytest.fixture
+def valid_metadata_data():
+    path = Path(__file__).parent / "fixtures" / "metadata.txt"
+    return load_metadata(path).model_dump()
+
+
+def test_story_page_count_exceeds_total(valid_metadata_data):
+    valid_metadata_data["story_page_count"] = 47
+
+    with pytest.raises(
+        ValidationError,
+        match="Story page count cannot exceed total page count",
+    ):
+        BookMetadata.model_validate(valid_metadata_data)
+
+
+def test_margins_leave_insufficient_space(valid_metadata_data):
+    valid_metadata_data["margins"] = 4.25
+
+    with pytest.raises(
+        ValidationError,
+        match="Margins leave insufficient space",
+    ):
+        BookMetadata.model_validate(valid_metadata_data)
