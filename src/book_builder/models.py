@@ -82,3 +82,43 @@ class BookMetadata(BaseModel):
             raise ValueError("Margins leave insufficient space for page content.")
 
         return self
+
+
+class StoryPage(BaseModel):
+    """A single illustrated page of a story."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    page_number: int = Field(gt=0)
+    story_text: str = Field(min_length=1)
+    illustration_description: str = Field(min_length=1)
+
+
+class Manuscript(BaseModel):
+    """A complete manuscript containing ordered story pages."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    title: str = Field(min_length=1)
+    pages: list[StoryPage] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_page_sequence(self) -> Self:
+        for expected, page in enumerate(self.pages, start=1):
+            if page.page_number != expected:
+                raise ValueError(
+                    f"Expected page {expected}, but found page {page.page_number}."
+                )
+
+        return self
+
+    @property
+    def page_count(self) -> int:
+        """Return the number of story pages."""
+        return len(self.pages)
