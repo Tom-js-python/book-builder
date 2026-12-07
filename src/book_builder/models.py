@@ -122,3 +122,30 @@ class Manuscript(BaseModel):
     def page_count(self) -> int:
         """Return the number of story pages."""
         return len(self.pages)
+
+
+class Book(BaseModel):
+    """A book containing validated metadata and manuscript data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    metadata: BookMetadata
+    manuscript: Manuscript
+
+    @model_validator(mode="after")
+    def validate_consistency(self) -> Self:
+        if self.metadata.main_title != self.manuscript.title:
+            raise ValueError(
+                "Metadata and manuscript titles do not match: "
+                f"{self.metadata.main_title!r} and "
+                f"{self.manuscript.title!r}."
+            )
+
+        if self.metadata.story_page_count != self.manuscript.page_count:
+            raise ValueError(
+                "Metadata and manuscript story page counts do not match: "
+                f"{self.metadata.story_page_count} and "
+                f"{self.manuscript.page_count}."
+            )
+
+        return self
