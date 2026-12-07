@@ -1,0 +1,30 @@
+Series Title: The Magical Adventures
+Series Number: 1
+Main Title: The Enchanted Forest
+Subtitle: A Story and Colouring Book
+Author: Example Author
+Publication Year: 2026
+Edition: First
+Language: English
+Spelling Convention: Canadian English
+Target Age: 6–8
+Format: Paperback
+Trim Size: 8.5 x 11 inches
+Interior Ink: Black and White
+Paper: White
+Cover Finish: Glossy
+Bleed: No Bleed
+Total Page Count: 46
+Story Page Count: 20
+Interior Font: Nunito
+Story Font Size: 22 pt
+Margins: 0.5 inches
+Page Numbers: None
+Illustration Placement: Below Story Text
+Illustration Printing: Single-Sided
+AI-Generated Text: Yes
+AI-Generated Illustrations: Yes
+ISBN: TBD
+Title Illustration: TitleIllustration.png
+Meet the Cats Photo: MeetTheCats.png
+Photo Caption: Two cats sitting together.
