@@ -149,3 +149,22 @@ class Book(BaseModel):
             )
 
         return self
+
+
+class SupportingContent(BaseModel):
+    """A supporting document containing a heading and paragraphs."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    heading: str = Field(min_length=1)
+    paragraphs: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_paragraphs(self) -> Self:
+        if any(not paragraph.strip() for paragraph in self.paragraphs):
+            raise ValueError("Paragraphs must not be empty.")
+
+        return self

@@ -4,7 +4,14 @@ import pytest
 from pydantic import ValidationError
 
 from book_builder.metadata import load_metadata
-from book_builder.models import AgeRange, BookMetadata, Manuscript, StoryPage, TrimSize
+from book_builder.models import (
+    AgeRange,
+    BookMetadata,
+    Manuscript,
+    StoryPage,
+    SupportingContent,
+    TrimSize,
+)
 
 
 def test_valid_trim_size():
@@ -184,3 +191,45 @@ def test_multiple_story_pages():
     assert manuscript.page_count == 3
     assert manuscript.pages[0].page_number == 1
     assert manuscript.pages[-1].page_number == 3
+
+
+def test_valid_supporting_content():
+    content = SupportingContent(
+        heading="About the Author",
+        paragraphs=[
+            "This is the first paragraph.",
+            "This is the second paragraph.",
+        ],
+    )
+
+    assert content.heading == "About the Author"
+    assert len(content.paragraphs) == 2
+
+
+@pytest.mark.parametrize("heading", ["", "   "])
+def test_empty_supporting_content_heading(heading):
+    with pytest.raises(ValidationError):
+        SupportingContent(
+            heading=heading,
+            paragraphs=["Some content."],
+        )
+
+
+def test_supporting_content_without_paragraphs():
+    with pytest.raises(ValidationError):
+        SupportingContent(
+            heading="About the Author",
+            paragraphs=[],
+        )
+
+
+@pytest.mark.parametrize("paragraph", ["", "   "])
+def test_empty_supporting_content_paragraph(paragraph):
+    with pytest.raises(
+        ValidationError,
+        match="Paragraphs must not be empty",
+    ):
+        SupportingContent(
+            heading="About the Author",
+            paragraphs=["Some content.", paragraph],
+        )
