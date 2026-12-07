@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from book_builder.metadata import load_metadata
-from book_builder.models import AgeRange, BookMetadata, TrimSize
+from book_builder.models import AgeRange, BookMetadata, Manuscript, StoryPage, TrimSize
 
 
 def test_valid_trim_size():
@@ -78,3 +78,109 @@ def test_margins_leave_insufficient_space(valid_metadata_data):
         match="Margins leave insufficient space",
     ):
         BookMetadata.model_validate(valid_metadata_data)
+
+
+@pytest.fixture
+def valid_story_page():
+    return StoryPage(
+        page_number=1,
+        story_text="Two cats lived beside a forest.",
+        illustration_description="Two cats beside a forest.",
+    )
+
+
+def test_valid_story_page(valid_story_page):
+    assert valid_story_page.page_number == 1
+    assert valid_story_page.story_text == ("Two cats lived beside a forest.")
+    assert valid_story_page.illustration_description == ("Two cats beside a forest.")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("page_number", 0),
+        ("page_number", -1),
+        ("story_text", ""),
+        ("story_text", "   "),
+        ("illustration_description", ""),
+        ("illustration_description", "   "),
+    ],
+)
+def test_invalid_story_page(valid_story_page, field, value):
+    data = valid_story_page.model_dump()
+    data[field] = value
+
+    with pytest.raises(ValidationError):
+        StoryPage.model_validate(data)
+
+
+def test_valid_manuscript(valid_story_page):
+    manuscript = Manuscript(
+        title="The Enchanted Forest",
+        pages=[valid_story_page],
+    )
+
+    assert manuscript.title == "The Enchanted Forest"
+    assert manuscript.page_count == 1
+
+
+def test_empty_manuscript():
+    with pytest.raises(ValidationError):
+        Manuscript(
+            title="The Enchanted Forest",
+            pages=[],
+        )
+
+
+def test_empty_manuscript_title(valid_story_page):
+    with pytest.raises(ValidationError):
+        Manuscript(
+            title="",
+            pages=[valid_story_page],
+        )
+
+
+@pytest.mark.parametrize(
+    "page_numbers",
+    [
+        [2, 3, 4],
+        [1, 2, 2],
+        [1, 2, 4],
+        [1, 3, 2],
+    ],
+)
+def test_invalid_page_sequence(page_numbers):
+    pages = [
+        StoryPage(
+            page_number=number,
+            story_text="Some story text.",
+            illustration_description="Some illustration.",
+        )
+        for number in page_numbers
+    ]
+
+    with pytest.raises(ValidationError, match="Expected page"):
+        Manuscript(
+            title="The Enchanted Forest",
+            pages=pages,
+        )
+
+
+def test_multiple_story_pages():
+    pages = [
+        StoryPage(
+            page_number=number,
+            story_text=f"Story text for page {number}.",
+            illustration_description=f"Illustration for page {number}.",
+        )
+        for number in range(1, 4)
+    ]
+
+    manuscript = Manuscript(
+        title="The Enchanted Forest",
+        pages=pages,
+    )
+
+    assert manuscript.page_count == 3
+    assert manuscript.pages[0].page_number == 1
+    assert manuscript.pages[-1].page_number == 3
