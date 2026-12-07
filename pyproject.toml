@@ -1,0 +1,28 @@
+[project]
+name = "book-builder"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Tom-js-python", email = "tomrembrown@proton.me" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "pillow>=13.0.0",
+    "pydantic>=2.14.4",
+    "reportlab>=5.1.3",
+]
+
+[project.scripts]
+book-builder = "book_builder:main"
+
+[build-system]
+requires = ["uv_build>=0.11.11,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
