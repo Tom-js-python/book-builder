@@ -32,6 +32,7 @@ class BookMetadata(BaseModel):
     series_title: str | None = None
     series_number: int | None = Field(default=None, gt=0)
     main_title: str = Field(min_length=1)
+    title_page_title: str | None = None
     subtitle: str | None = None
     author: str = Field(min_length=1)
     publication_year: int = Field(gt=0)
@@ -82,6 +83,26 @@ class BookMetadata(BaseModel):
             raise ValueError("Margins leave insufficient space for page content.")
 
         return self
+
+    @model_validator(mode="after")
+    def validate_title_page_title(self) -> Self:
+        """Ensure the display title matches the official title."""
+        if self.title_page_title is not None:
+            normalized_title = " ".join(self.display_title.split())
+            normalized_main_title = " ".join(self.main_title.split())
+
+            if normalized_title != normalized_main_title:
+                raise ValueError("Title page title must match the main title.")
+
+        return self
+
+    @property
+    def display_title(self) -> str:
+        """Return the title formatted for the title page."""
+        if self.title_page_title is not None:
+            return self.title_page_title.replace("\\n", "\n")
+
+        return self.main_title
 
 
 class StoryPage(BaseModel):

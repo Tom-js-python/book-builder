@@ -144,6 +144,7 @@ def convert_metadata(raw_data: dict[str, str]) -> dict[str, Any]:
         "title_illustration",
         "meet_the_cats_photo",
         "photo_caption",
+        "title_page_title",
     }
 
     for key in optional_fields:

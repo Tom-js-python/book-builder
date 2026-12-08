@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from book_builder.metadata import (
+    convert_metadata,
     load_metadata,
     normalize_key,
     parse_age_range,
@@ -191,3 +192,23 @@ def test_load_metadata():
     assert metadata.title_illustration == "TitleIllustration.png"
     assert metadata.meet_the_cats_photo == "MeetTheCats.png"
     assert metadata.photo_caption == "Two cats sitting together."
+
+
+def test_convert_title_page_title():
+    raw_data = {
+        "title_page_title": "The Enchanted\\nForest",
+    }
+
+    result = convert_metadata(raw_data)
+
+    assert result["title_page_title"] == ("The Enchanted\\nForest")
+
+
+def test_convert_empty_title_page_title():
+    raw_data = {
+        "title_page_title": "",
+    }
+
+    result = convert_metadata(raw_data)
+
+    assert result["title_page_title"] is None

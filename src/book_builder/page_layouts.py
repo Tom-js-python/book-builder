@@ -1,0 +1,125 @@
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.platypus import Paragraph
+
+from book_builder.geometry import PageGeometry
+from book_builder.image_processing import calculate_image_placement
+from book_builder.models import BookMetadata
+
+
+def draw_centered_paragraph(
+    canvas: Canvas,
+    text: str,
+    font_name: str,
+    font_size: float,
+    geometry: PageGeometry,
+    top: float,
+) -> float:
+    """Draw centred text and return its bottom coordinate."""
+    style = ParagraphStyle(
+        name="CenteredText",
+        fontName=font_name,
+        fontSize=font_size,
+        leading=font_size * 1.2,
+        alignment=TA_CENTER,
+    )
+
+    formatted_text = escape(text).replace("\n", "<br/>")
+
+    paragraph = Paragraph(formatted_text, style)
+
+    _, height = paragraph.wrap(
+        geometry.content_width,
+        geometry.content_height,
+    )
+
+    bottom = top - height
+
+    paragraph.drawOn(
+        canvas,
+        geometry.left,
+        bottom,
+    )
+
+    return bottom
+
+
+def draw_title_page(
+    canvas: Canvas,
+    metadata: BookMetadata,
+    geometry: PageGeometry,
+    illustration_path: Path | None = None,
+) -> None:
+    """Draw a book's title page."""
+    font_family = metadata.interior_font
+
+    top = geometry.top - 12
+
+    if metadata.series_title:
+        top = draw_centered_paragraph(
+            canvas,
+            metadata.series_title,
+            f"{font_family}-SemiBold",
+            18,
+            geometry,
+            top,
+        )
+
+        top -= 30
+
+    top = draw_centered_paragraph(
+        canvas,
+        metadata.display_title,
+        f"{font_family}-ExtraBold",
+        36,
+        geometry,
+        top,
+    )
+
+    if metadata.subtitle:
+        top -= 12
+
+        top = draw_centered_paragraph(
+            canvas,
+            metadata.subtitle,
+            f"{font_family}-Regular",
+            20,
+            geometry,
+            top,
+        )
+
+    credit_top = geometry.bottom + 36
+
+    image_bottom = credit_top + 24
+    image_top = top - 24
+
+    if illustration_path is not None:
+        placement = calculate_image_placement(
+            path=illustration_path,
+            box_x=geometry.left,
+            box_y=image_bottom,
+            box_width=geometry.content_width,
+            box_height=image_top - image_bottom,
+        )
+
+        canvas.drawImage(
+            str(illustration_path),
+            placement.x,
+            placement.y,
+            width=placement.width,
+            height=placement.height,
+            mask="auto",
+        )
+
+    draw_centered_paragraph(
+        canvas,
+        f"Created by {metadata.author}",
+        f"{font_family}-SemiBold",
+        20,
+        geometry,
+        credit_top,
+    )
