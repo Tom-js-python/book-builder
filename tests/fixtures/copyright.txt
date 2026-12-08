@@ -1,0 +1,11 @@
+# ${main_title}
+
+${edition} edition, ${publication_year}
+
+Created by ${author}
+
+Copyright © ${publication_year} ${author}.
+
+ISBN: ${isbn}
+
+Independently published.
