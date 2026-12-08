@@ -7,8 +7,10 @@ from reportlab.lib.enums import TA_CENTER
 from book_builder.geometry import PageGeometry
 from book_builder.image_processing import ImagePlacement
 from book_builder.metadata import load_metadata
+from book_builder.models import SupportingContent
 from book_builder.page_layouts import (
     draw_centered_paragraph,
+    draw_copyright_page,
     draw_title_page,
 )
 
@@ -27,6 +29,18 @@ def geometry(metadata):
 @pytest.fixture
 def canvas():
     return Mock()
+
+
+@pytest.fixture
+def copyright_content():
+    return SupportingContent(
+        heading="The Enchanted Forest",
+        paragraphs=[
+            "First edition, 2026",
+            "Copyright © 2026 Example Author.",
+            "Independently published.",
+        ],
+    )
 
 
 def test_draw_centered_paragraph(canvas, geometry):
@@ -247,3 +261,102 @@ def test_title_page_optional_content(
 
     mock_placement.assert_not_called()
     canvas.drawImage.assert_not_called()
+
+
+def test_draw_copyright_page(
+    canvas,
+    metadata,
+    geometry,
+    copyright_content,
+):
+    heading = Mock()
+    paragraph_one = Mock()
+    paragraph_two = Mock()
+    paragraph_three = Mock()
+
+    heading.wrap.return_value = (540, 20)
+    paragraph_one.wrap.return_value = (540, 15)
+    paragraph_two.wrap.return_value = (540, 30)
+    paragraph_three.wrap.return_value = (540, 15)
+
+    paragraphs = [
+        heading,
+        paragraph_one,
+        paragraph_two,
+        paragraph_three,
+    ]
+
+    with patch("book_builder.page_layouts.create_centered_paragraph") as mock_create:
+        mock_create.side_effect = paragraphs
+
+        draw_copyright_page(
+            canvas,
+            metadata,
+            geometry,
+            copyright_content,
+        )
+
+    assert mock_create.call_count == 4
+
+    calls = mock_create.call_args_list
+
+    assert calls[0].args == (
+        copyright_content.heading,
+        "Nunito-Bold",
+        16,
+    )
+
+    for call, text in zip(
+        calls[1:],
+        copyright_content.paragraphs,
+        strict=True,
+    ):
+        assert call.args == (
+            text,
+            "Nunito-Regular",
+            12,
+        )
+
+    for paragraph in paragraphs:
+        paragraph.wrap.assert_called_once_with(
+            geometry.content_width,
+            geometry.content_height,
+        )
+
+    heading.drawOn.assert_called_once_with(canvas, 36, 431)
+
+    paragraph_one.drawOn.assert_called_once_with(canvas, 36, 406)
+
+    paragraph_two.drawOn.assert_called_once_with(canvas, 36, 366)
+
+    paragraph_three.drawOn.assert_called_once_with(canvas, 36, 341)
+
+
+def test_copyright_page_content_overflow(
+    canvas,
+    metadata,
+    geometry,
+    copyright_content,
+):
+    paragraph = Mock()
+
+    paragraph.wrap.return_value = (
+        geometry.content_width,
+        geometry.content_height,
+    )
+
+    with patch("book_builder.page_layouts.create_centered_paragraph") as mock_create:
+        mock_create.return_value = paragraph
+
+        with pytest.raises(
+            ValueError,
+            match="Copyright content exceeds the available page height",
+        ):
+            draw_copyright_page(
+                canvas,
+                metadata,
+                geometry,
+                copyright_content,
+            )
+
+    paragraph.drawOn.assert_not_called()
