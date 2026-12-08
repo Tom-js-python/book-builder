@@ -7,6 +7,7 @@ from book_builder.metadata import load_metadata
 from book_builder.models import SupportingContent
 from book_builder.supporting_content import (
     load_supporting_content,
+    load_supporting_directory,
     parse_supporting_content,
     substitute_metadata,
 )
@@ -151,3 +152,74 @@ def test_missing_supporting_content_file(tmp_path, metadata):
 
     with pytest.raises(FileNotFoundError):
         load_supporting_content(path, metadata)
+
+
+def test_load_supporting_directory(tmp_path, metadata):
+    (tmp_path / "copyright.txt").write_text(
+        "# ${main_title}\n\nCreated by ${author}",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "Dedication.txt").write_text(
+        "# Dedication\n\nFor all adventurous cats.",
+        encoding="utf-8",
+    )
+
+    content = load_supporting_directory(tmp_path, metadata)
+
+    assert set(content) == {"copyright", "Dedication"}
+
+    assert content["copyright"].heading == ("The Enchanted Forest")
+
+    assert content["copyright"].paragraphs == [
+        "Created by Example Author",
+    ]
+
+    assert content["Dedication"].heading == "Dedication"
+
+
+def test_missing_supporting_directory(tmp_path, metadata):
+    directory = tmp_path / "missing"
+
+    assert load_supporting_directory(directory, metadata) == {}
+
+
+def test_empty_supporting_directory(tmp_path, metadata):
+    assert load_supporting_directory(tmp_path, metadata) == {}
+
+
+def test_ignore_non_text_files(tmp_path, metadata):
+    (tmp_path / "image.png").write_bytes(b"example")
+    (tmp_path / "notes.md").write_text(
+        "Some notes.",
+        encoding="utf-8",
+    )
+
+    assert load_supporting_directory(tmp_path, metadata) == {}
+
+
+def test_ignore_text_named_directory(tmp_path, metadata):
+    (tmp_path / "example.txt").mkdir()
+
+    assert load_supporting_directory(tmp_path, metadata) == {}
+
+
+def test_supporting_directory_is_file(tmp_path, metadata):
+    path = tmp_path / "example.txt"
+    path.write_text("Some text.", encoding="utf-8")
+
+    with pytest.raises(NotADirectoryError):
+        load_supporting_directory(path, metadata)
+
+
+def test_invalid_supporting_document(tmp_path, metadata):
+    (tmp_path / "invalid.txt").write_text(
+        "Missing heading marker.",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Supporting content must begin",
+    ):
+        load_supporting_directory(tmp_path, metadata)

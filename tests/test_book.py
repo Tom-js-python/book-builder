@@ -95,3 +95,43 @@ def test_missing_manuscript_file(book_dir):
 
     with pytest.raises(FileNotFoundError):
         load_book(book_dir)
+
+
+def test_load_book_without_supporting_content(book_dir):
+    book = load_book(book_dir)
+
+    assert book.frontmatter == {}
+    assert book.backmatter == {}
+
+
+def test_load_book_with_supporting_content(book_dir):
+    frontmatter_dir = book_dir / "frontmatter"
+    backmatter_dir = book_dir / "backmatter"
+
+    frontmatter_dir.mkdir()
+    backmatter_dir.mkdir()
+
+    (frontmatter_dir / "copyright.txt").write_text(
+        "# ${main_title}\n\nCreated by ${author}",
+        encoding="utf-8",
+    )
+
+    (backmatter_dir / "AboutTheAuthor.txt").write_text(
+        "# About the Author\n\nWritten by ${author}.",
+        encoding="utf-8",
+    )
+
+    book = load_book(book_dir)
+
+    assert set(book.frontmatter) == {"copyright"}
+    assert set(book.backmatter) == {"AboutTheAuthor"}
+
+    assert book.frontmatter["copyright"].heading == ("The Enchanted Forest")
+
+    assert book.frontmatter["copyright"].paragraphs == [
+        "Created by Example Author",
+    ]
+
+    assert book.backmatter["AboutTheAuthor"].paragraphs == [
+        "Written by Example Author.",
+    ]

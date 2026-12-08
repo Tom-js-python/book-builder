@@ -64,3 +64,21 @@ def load_supporting_content(
     resolved_text = substitute_metadata(text, metadata)
 
     return parse_supporting_content(resolved_text)
+
+
+def load_supporting_directory(
+    directory: Path,
+    metadata: BookMetadata,
+) -> dict[str, SupportingContent]:
+    """Load supporting text documents from a directory."""
+    if not directory.exists():
+        return {}
+
+    if not directory.is_dir():
+        raise NotADirectoryError(directory)
+
+    return {
+        path.stem: load_supporting_content(path, metadata)
+        for path in sorted(directory.glob("*.txt"))
+        if path.is_file()
+    }
