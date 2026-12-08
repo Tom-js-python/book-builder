@@ -233,3 +233,35 @@ def test_empty_supporting_content_paragraph(paragraph):
             heading="About the Author",
             paragraphs=["Some content.", paragraph],
         )
+
+
+def test_display_title_default(valid_metadata_data):
+    metadata = BookMetadata.model_validate(valid_metadata_data)
+
+    assert metadata.display_title == metadata.main_title
+
+
+def test_display_title_with_line_break(valid_metadata_data):
+    valid_metadata_data["title_page_title"] = "The Enchanted\\nForest"
+
+    metadata = BookMetadata.model_validate(valid_metadata_data)
+
+    assert metadata.display_title == "The Enchanted\nForest"
+
+
+def test_display_title_without_line_break(valid_metadata_data):
+    valid_metadata_data["title_page_title"] = "The Enchanted Forest"
+
+    metadata = BookMetadata.model_validate(valid_metadata_data)
+
+    assert metadata.display_title == "The Enchanted Forest"
+
+
+def test_mismatched_title_page_title(valid_metadata_data):
+    valid_metadata_data["title_page_title"] = "A Different\\nTitle"
+
+    with pytest.raises(
+        ValidationError,
+        match="Title page title must match the main title",
+    ):
+        BookMetadata.model_validate(valid_metadata_data)
