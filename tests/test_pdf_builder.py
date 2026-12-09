@@ -11,6 +11,11 @@ from book_builder.pdf_builder import (
     build_interior,
     build_title_page,
 )
+from book_builder.typography import FONT_VARIANTS
+from book_builder.validation import (
+    BookValidationError,
+    ValidationResult,
+)
 
 
 @pytest.fixture
@@ -135,6 +140,51 @@ def book_with_meet_the_cats(book_with_copyright):
     metadata_path.write_text(text, encoding="utf-8")
 
     return book_dir
+
+
+@pytest.fixture(autouse=True)
+def mock_book_validation(request, monkeypatch):
+    """Mock validation unless a test requires real validation."""
+    if request.node.get_closest_marker("real_validation"):
+        return
+
+    monkeypatch.setattr(
+        "book_builder.pdf_builder.validate_book",
+        lambda *args, **kwargs: ValidationResult(),
+    )
+
+
+@pytest.fixture
+def valid_interior(book_with_copyright, tmp_path):
+    book_dir = book_with_copyright
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+    metadata_text = metadata_path.read_text(encoding="utf-8")
+
+    metadata_text = metadata_text.replace(
+        "Total Page Count: 46",
+        "Total Page Count: 8",
+    )
+
+    metadata_text = metadata_text.replace(
+        "ISBN: TBD",
+        "ISBN: 9781234567897",
+    )
+
+    metadata_path.write_text(
+        metadata_text,
+        encoding="utf-8",
+    )
+
+    fonts_dir = tmp_path / "fonts"
+    family_dir = fonts_dir / "Nunito"
+    family_dir.mkdir(parents=True)
+
+    for variant in FONT_VARIANTS:
+        font_path = family_dir / f"Nunito-{variant}.ttf"
+        font_path.touch()
+
+    return book_dir, fonts_dir
 
 
 def test_build_title_page(book_dir, tmp_path):
@@ -1078,3 +1128,126 @@ def test_generate_activity_without_meet_the_cats(
 
     assert reader.pages[9].extract_text().strip() == ""
     assert len(reader.pages[9].images) == 0
+
+
+@pytest.mark.real_validation
+def test_invalid_book_prevents_pdf_generation(
+    valid_interior,
+):
+    book_dir, fonts_dir = valid_interior
+
+    missing_illustration = book_dir / "illustrations" / "Image02.png"
+    missing_illustration.unlink()
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    completed_pages = []
+
+    with pytest.raises(BookValidationError) as exc_info:
+        build_interior(
+            book_dir=book_dir,
+            fonts_dir=fonts_dir,
+            output_path=output_path,
+            on_page_complete=completed_pages.append,
+        )
+
+    result = exc_info.value.result
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        f"Missing story illustration: {missing_illustration}"
+    )
+
+    assert not output_path.exists()
+    assert not output_path.parent.exists()
+    assert completed_pages == []
+
+
+@pytest.mark.real_validation
+def test_invalid_book_preserves_existing_output(
+    valid_interior,
+):
+    book_dir, fonts_dir = valid_interior
+
+    output_path = book_dir / "output" / "interior.pdf"
+    output_path.parent.mkdir(parents=True)
+
+    original_content = b"Existing interior PDF content"
+    output_path.write_bytes(original_content)
+
+    (book_dir / "illustrations" / "Image01.png").unlink()
+
+    with pytest.raises(BookValidationError):
+        build_interior(
+            book_dir=book_dir,
+            fonts_dir=fonts_dir,
+            output_path=output_path,
+        )
+
+    assert output_path.is_file()
+    assert output_path.read_bytes() == original_content
+
+
+@pytest.mark.real_validation
+def test_validated_book_generates_interior(
+    valid_interior,
+    builtin_pdf_fonts,
+):
+    book_dir, fonts_dir = valid_interior
+
+    output_path = book_dir / "output" / "interior.pdf"
+    completed_pages = []
+
+    result = build_interior(
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+        output_path=output_path,
+        on_page_complete=completed_pages.append,
+    )
+
+    assert result == output_path
+    assert output_path.is_file()
+
+    reader = PdfReader(str(output_path))
+
+    assert len(reader.pages) == 8
+    assert completed_pages == list(range(1, 9))
+
+
+@pytest.mark.real_validation
+def test_validated_book_with_warnings_generates_interior(
+    valid_interior,
+    builtin_pdf_fonts,
+):
+    book_dir, fonts_dir = valid_interior
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+    metadata_text = metadata_path.read_text(encoding="utf-8")
+
+    metadata_text = metadata_text.replace(
+        "ISBN: 9781234567897",
+        "ISBN: TBD",
+    )
+
+    metadata_path.write_text(
+        metadata_text,
+        encoding="utf-8",
+    )
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    result = build_interior(
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+        output_path=output_path,
+    )
+
+    assert result == output_path
+    assert output_path.is_file()
+
+    reader = PdfReader(str(output_path))
+
+    assert len(reader.pages) == 8

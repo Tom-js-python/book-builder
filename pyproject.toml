@@ -37,6 +37,9 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "real_validation: use actual book validation instead of mocked validation",
+]
 
 [tool.coverage.run]
 source = ["book_builder"]

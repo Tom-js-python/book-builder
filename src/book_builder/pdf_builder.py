@@ -13,6 +13,10 @@ from book_builder.page_layouts import (
     draw_title_page,
 )
 from book_builder.typography import register_fonts
+from book_builder.validation import (
+    BookValidationError,
+    validate_book,
+)
 
 
 def build_title_page(
@@ -71,6 +75,19 @@ def build_interior(
 ) -> Path:
     """Generate the book's interior PDF."""
     book = load_book(book_dir)
+    metadata = book.metadata
+
+    book = load_book(book_dir)
+
+    validation_result = validate_book(
+        book=book,
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+    )
+
+    if not validation_result.is_valid:
+        raise BookValidationError(validation_result)
+
     metadata = book.metadata
 
     single_sided = metadata.illustration_printing.strip().lower() == "single-sided"
