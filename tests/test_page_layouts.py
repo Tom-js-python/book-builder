@@ -1,3 +1,5 @@
+from dataclasses import replace
+from math import hypot
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -10,9 +12,11 @@ from book_builder.image_processing import ImagePlacement
 from book_builder.metadata import load_metadata
 from book_builder.models import StoryPage, SupportingContent
 from book_builder.page_layouts import (
+    draw_activity_page,
     draw_centered_paragraph,
     draw_copyright_page,
     draw_meet_the_cats_page,
+    draw_star,
     draw_story_page,
     draw_title_page,
 )
@@ -78,6 +82,18 @@ def meet_the_cats_photo(tmp_path):
         image.save(photo_path)
 
     return photo_path
+
+
+@pytest.fixture
+def activity_content():
+    return SupportingContent(
+        heading="Draw Your Own Adventure!",
+        paragraphs=[
+            "Where should the cats go on their next adventure?",
+            "Draw your own magical world below!",
+            "My adventure is called:",
+        ],
+    )
 
 
 def test_draw_centered_paragraph(canvas, geometry):
@@ -890,3 +906,411 @@ def test_meet_the_cats_insufficient_photo_space(
     paragraph_two.drawOn.assert_not_called()
 
     canvas.drawImage.assert_not_called()
+
+
+def test_draw_star(canvas):
+    path = canvas.beginPath.return_value
+
+    draw_star(
+        canvas,
+        center_x=100,
+        center_y=200,
+        outer_radius=20,
+    )
+
+    canvas.beginPath.assert_called_once()
+
+    path.moveTo.assert_called_once_with(
+        pytest.approx(100),
+        pytest.approx(220),
+    )
+
+    assert path.lineTo.call_count == 9
+
+    vertices = [
+        path.moveTo.call_args.args,
+        *[call.args for call in path.lineTo.call_args_list],
+    ]
+
+    for index, (x, y) in enumerate(vertices):
+        expected_radius = 20 if index % 2 == 0 else 9
+
+        assert hypot(
+            x - 100,
+            y - 200,
+        ) == pytest.approx(expected_radius)
+
+    path.close.assert_called_once_with()
+
+    canvas.saveState.assert_called_once_with()
+    canvas.setStrokeColorRGB.assert_called_once_with(0, 0, 0)
+    canvas.setFillColorRGB.assert_called_once_with(1, 1, 1)
+    canvas.setLineWidth.assert_called_once_with(1.5)
+    canvas.setLineJoin.assert_called_once_with(1)
+
+    canvas.drawPath.assert_called_once_with(
+        path,
+        stroke=1,
+        fill=1,
+    )
+
+    canvas.restoreState.assert_called_once_with()
+
+
+def test_draw_star_custom_settings(canvas):
+    path = canvas.beginPath.return_value
+
+    draw_star(
+        canvas,
+        center_x=100,
+        center_y=200,
+        outer_radius=20,
+        inner_radius_ratio=0.5,
+        line_width=2,
+    )
+
+    x, y = path.lineTo.call_args_list[0].args
+
+    assert hypot(
+        x - 100,
+        y - 200,
+    ) == pytest.approx(10)
+
+    canvas.setLineWidth.assert_called_once_with(2)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (
+            {"outer_radius": 0},
+            "Outer radius must be positive",
+        ),
+        (
+            {"outer_radius": -10},
+            "Outer radius must be positive",
+        ),
+        (
+            {"inner_radius_ratio": 0},
+            "Inner radius ratio must be between 0 and 1",
+        ),
+        (
+            {"inner_radius_ratio": -0.5},
+            "Inner radius ratio must be between 0 and 1",
+        ),
+        (
+            {"inner_radius_ratio": 1},
+            "Inner radius ratio must be between 0 and 1",
+        ),
+        (
+            {"inner_radius_ratio": 1.5},
+            "Inner radius ratio must be between 0 and 1",
+        ),
+        (
+            {"line_width": 0},
+            "Line width must be positive",
+        ),
+        (
+            {"line_width": -1},
+            "Line width must be positive",
+        ),
+    ],
+)
+def test_draw_star_invalid_parameters(
+    canvas,
+    kwargs,
+    message,
+):
+    parameters = {
+        "center_x": 100,
+        "center_y": 200,
+        "outer_radius": 20,
+    }
+
+    parameters.update(kwargs)
+
+    with pytest.raises(ValueError, match=message):
+        draw_star(canvas, **parameters)
+
+    canvas.beginPath.assert_not_called()
+    canvas.drawPath.assert_not_called()
+
+
+def test_draw_star_restores_state_on_error(canvas):
+    canvas.drawPath.side_effect = RuntimeError("Drawing failed.")
+
+    with pytest.raises(
+        RuntimeError,
+        match="Drawing failed",
+    ):
+        draw_star(
+            canvas,
+            center_x=100,
+            center_y=200,
+            outer_radius=20,
+        )
+
+    canvas.saveState.assert_called_once_with()
+    canvas.restoreState.assert_called_once_with()
+
+
+def test_draw_activity_page(
+    canvas,
+    metadata,
+    geometry,
+    activity_content,
+):
+    heading = Mock()
+    heading.wrap.return_value = (540, 36)
+
+    instruction_one = Mock()
+    instruction_one.wrap.return_value = (540, 43.2)
+
+    instruction_two = Mock()
+    instruction_two.wrap.return_value = (540, 21.6)
+
+    prompt = Mock()
+    prompt.wrap.return_value = (540, 21.6)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.Paragraph") as mock_paragraph,
+        patch("book_builder.page_layouts.draw_star") as mock_star,
+    ):
+        mock_create.side_effect = [
+            heading,
+            instruction_one,
+            instruction_two,
+        ]
+
+        mock_paragraph.return_value = prompt
+
+        draw_activity_page(
+            canvas,
+            metadata,
+            geometry,
+            activity_content,
+        )
+
+    assert mock_create.call_count == 3
+
+    calls = mock_create.call_args_list
+
+    assert calls[0].args == (
+        activity_content.heading,
+        "Nunito-ExtraBold",
+        30,
+    )
+
+    assert calls[1].args == (
+        activity_content.paragraphs[0],
+        "Nunito-Regular",
+        18,
+    )
+
+    assert calls[2].args == (
+        activity_content.paragraphs[1],
+        "Nunito-Regular",
+        18,
+    )
+
+    mock_paragraph.assert_called_once()
+
+    prompt_text, prompt_style = mock_paragraph.call_args.args
+
+    assert prompt_text == activity_content.paragraphs[-1]
+    assert prompt_style.fontName == "Nunito-SemiBold"
+    assert prompt_style.fontSize == 18
+    assert prompt_style.leading == pytest.approx(21.6)
+    assert prompt_style.alignment == 0
+
+    for paragraph in [
+        heading,
+        instruction_one,
+        instruction_two,
+        prompt,
+    ]:
+        paragraph.wrap.assert_called_once_with(
+            540,
+            720,
+        )
+
+    heading.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(708),
+    )
+
+    instruction_one.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(640.8),
+    )
+
+    instruction_two.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(607.2),
+    )
+
+    canvas.roundRect.assert_called_once_with(
+        pytest.approx(50.75),
+        pytest.approx(123.6),
+        pytest.approx(510.5),
+        pytest.approx(453.6),
+        12,
+        stroke=1,
+        fill=0,
+    )
+
+    assert mock_star.call_count == 4
+
+    expected_centres = [
+        (50.75, 123.6),
+        (50.75, 577.2),
+        (561.25, 123.6),
+        (561.25, 577.2),
+    ]
+
+    for call, (x, y) in zip(
+        mock_star.call_args_list,
+        expected_centres,
+        strict=True,
+    ):
+        assert call.args == (
+            canvas,
+            pytest.approx(x),
+            pytest.approx(y),
+            14,
+        )
+
+        assert call.kwargs == {
+            "line_width": 1.5,
+        }
+
+    prompt.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(72),
+    )
+
+    canvas.line.assert_called_once_with(
+        36,
+        36.5,
+        576,
+        36.5,
+    )
+
+    assert canvas.saveState.call_count == 2
+    assert canvas.restoreState.call_count == 2
+
+
+def test_draw_activity_page_insufficient_paragraphs(
+    canvas,
+    metadata,
+    geometry,
+):
+    content = SupportingContent(
+        heading="Draw Your Own Adventure!",
+        paragraphs=[
+            "Draw a magical world.",
+        ],
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=("Activity page requires instructions and a writing prompt"),
+    ):
+        draw_activity_page(
+            canvas,
+            metadata,
+            geometry,
+            content,
+        )
+
+    canvas.roundRect.assert_not_called()
+    canvas.line.assert_not_called()
+
+
+def test_draw_activity_page_insufficient_vertical_space(
+    canvas,
+    metadata,
+    geometry,
+    activity_content,
+):
+    heading = Mock()
+    heading.wrap.return_value = (540, 36)
+
+    instruction = Mock()
+    instruction.wrap.return_value = (540, 250)
+
+    prompt = Mock()
+    prompt.wrap.return_value = (540, 21.6)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.Paragraph") as mock_paragraph,
+    ):
+        mock_create.side_effect = [
+            heading,
+            instruction,
+            instruction,
+        ]
+
+        mock_paragraph.return_value = prompt
+
+        with pytest.raises(
+            ValueError,
+            match=("Insufficient vertical space for the activity page drawing area"),
+        ):
+            draw_activity_page(
+                canvas,
+                metadata,
+                geometry,
+                activity_content,
+            )
+
+    heading.drawOn.assert_not_called()
+    instruction.drawOn.assert_not_called()
+    prompt.drawOn.assert_not_called()
+
+    canvas.roundRect.assert_not_called()
+    canvas.line.assert_not_called()
+
+
+def test_draw_activity_page_insufficient_horizontal_space(
+    canvas,
+    metadata,
+    geometry,
+    activity_content,
+):
+    narrow_geometry = replace(
+        geometry,
+        width=90,
+    )
+
+    paragraph = Mock()
+    paragraph.wrap.return_value = (18, 21.6)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.Paragraph") as mock_paragraph,
+    ):
+        mock_create.return_value = paragraph
+        mock_paragraph.return_value = paragraph
+
+        with pytest.raises(
+            ValueError,
+            match=("Insufficient horizontal space for the activity page drawing area"),
+        ):
+            draw_activity_page(
+                canvas,
+                metadata,
+                narrow_geometry,
+                activity_content,
+            )
+
+    paragraph.drawOn.assert_not_called()
+
+    canvas.roundRect.assert_not_called()
+    canvas.line.assert_not_called()
