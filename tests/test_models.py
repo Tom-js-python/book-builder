@@ -265,3 +265,31 @@ def test_mismatched_title_page_title(valid_metadata_data):
         match="Title page title must match the main title",
     ):
         BookMetadata.model_validate(valid_metadata_data)
+
+
+@pytest.mark.parametrize(
+    ("story_text", "expected"),
+    [
+        (
+            "The cats watched the stars.",
+            "The cats watched the stars.",
+        ),
+        (
+            "The cats watched\\nthe stars.",
+            "The cats watched\nthe stars.",
+        ),
+        (
+            "First line.\\nSecond line.\\nThird line.",
+            "First line.\nSecond line.\nThird line.",
+        ),
+    ],
+)
+def test_story_page_display_text(story_text, expected):
+    page = StoryPage(
+        page_number=1,
+        story_text=story_text,
+        illustration_description="Two cats watching stars.",
+    )
+
+    assert page.display_text == expected
+    assert page.story_text == story_text
