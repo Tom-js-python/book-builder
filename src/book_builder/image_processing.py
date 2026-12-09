@@ -48,6 +48,22 @@ def fit_image(
     )
 
 
+@dataclass(frozen=True)
+class ImageResolution:
+    """Effective image resolution at its printed dimensions."""
+
+    horizontal_ppi: float
+    vertical_ppi: float
+
+    @property
+    def minimum_ppi(self) -> float:
+        """Return the lower of the two effective resolutions."""
+        return min(
+            self.horizontal_ppi,
+            self.vertical_ppi,
+        )
+
+
 def get_image_dimensions(path: Path) -> tuple[int, int]:
     """Read the pixel dimensions of an image file."""
     with Image.open(path) as image:
@@ -97,3 +113,40 @@ def prepare_grayscale_image(
         image = ImageEnhance.Contrast(image).enhance(contrast)
 
     return image
+
+
+def calculate_effective_resolution(
+    image_width: int,
+    image_height: int,
+    placement: ImagePlacement,
+) -> ImageResolution:
+    """Calculate effective PPI from pixels and printed dimensions."""
+    if image_width <= 0 or image_height <= 0:
+        raise ValueError("Image dimensions must be positive.")
+
+    if placement.width <= 0 or placement.height <= 0:
+        raise ValueError("Placement dimensions must be positive.")
+
+    points_per_inch = 72
+
+    printed_width = placement.width / points_per_inch
+    printed_height = placement.height / points_per_inch
+
+    return ImageResolution(
+        horizontal_ppi=image_width / printed_width,
+        vertical_ppi=image_height / printed_height,
+    )
+
+
+def get_effective_resolution(
+    path: Path,
+    placement: ImagePlacement,
+) -> ImageResolution:
+    """Calculate the effective print resolution of an image file."""
+    image_width, image_height = get_image_dimensions(path)
+
+    return calculate_effective_resolution(
+        image_width=image_width,
+        image_height=image_height,
+        placement=placement,
+    )

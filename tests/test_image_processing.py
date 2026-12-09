@@ -3,8 +3,11 @@ from PIL import Image, UnidentifiedImageError
 
 from book_builder.image_processing import (
     ImagePlacement,
+    ImageResolution,
+    calculate_effective_resolution,
     calculate_image_placement,
     fit_image,
+    get_effective_resolution,
     get_image_dimensions,
     prepare_grayscale_image,
 )
@@ -286,3 +289,222 @@ def test_prepare_grayscale_image_invalid_enhancement(
 def test_prepare_grayscale_image_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         prepare_grayscale_image(tmp_path / "missing.png")
+
+
+@pytest.mark.parametrize(
+    ("horizontal_ppi", "vertical_ppi", "expected"),
+    [
+        (300.0, 300.0, 300.0),
+        (250.0, 300.0, 250.0),
+        (300.0, 250.0, 250.0),
+    ],
+)
+def test_image_resolution_minimum_ppi(
+    horizontal_ppi,
+    vertical_ppi,
+    expected,
+):
+    resolution = ImageResolution(
+        horizontal_ppi=horizontal_ppi,
+        vertical_ppi=vertical_ppi,
+    )
+
+    assert resolution.horizontal_ppi == horizontal_ppi
+    assert resolution.vertical_ppi == vertical_ppi
+    assert resolution.minimum_ppi == expected
+
+
+def test_calculate_effective_resolution():
+    placement = ImagePlacement(
+        x=36,
+        y=36,
+        width=360,
+        height=432,
+    )
+
+    resolution = calculate_effective_resolution(
+        image_width=1500,
+        image_height=1800,
+        placement=placement,
+    )
+
+    assert resolution.horizontal_ppi == pytest.approx(300)
+    assert resolution.vertical_ppi == pytest.approx(300)
+    assert resolution.minimum_ppi == pytest.approx(300)
+
+
+def test_calculate_effective_resolution_different_axes():
+    placement = ImagePlacement(
+        x=0,
+        y=0,
+        width=360,
+        height=432,
+    )
+
+    resolution = calculate_effective_resolution(
+        image_width=1500,
+        image_height=1200,
+        placement=placement,
+    )
+
+    assert resolution.horizontal_ppi == pytest.approx(300)
+    assert resolution.vertical_ppi == pytest.approx(200)
+    assert resolution.minimum_ppi == pytest.approx(200)
+
+
+@pytest.mark.parametrize(
+    ("printed_size", "expected_ppi"),
+    [
+        (144, 600),
+        (288, 300),
+        (432, 200),
+    ],
+)
+def test_calculate_effective_resolution_at_different_sizes(
+    printed_size,
+    expected_ppi,
+):
+    placement = ImagePlacement(
+        x=0,
+        y=0,
+        width=printed_size,
+        height=printed_size,
+    )
+
+    resolution = calculate_effective_resolution(
+        image_width=1200,
+        image_height=1200,
+        placement=placement,
+    )
+
+    assert resolution.horizontal_ppi == pytest.approx(expected_ppi)
+    assert resolution.vertical_ppi == pytest.approx(expected_ppi)
+    assert resolution.minimum_ppi == pytest.approx(expected_ppi)
+
+
+def test_calculate_effective_resolution_after_fitting():
+    placement = fit_image(
+        image_width=1200,
+        image_height=1800,
+        box_x=36,
+        box_y=36,
+        box_width=540,
+        box_height=432,
+    )
+
+    resolution = calculate_effective_resolution(
+        image_width=1200,
+        image_height=1800,
+        placement=placement,
+    )
+
+    assert placement.width == pytest.approx(288)
+    assert placement.height == pytest.approx(432)
+
+    assert resolution.horizontal_ppi == pytest.approx(300)
+    assert resolution.vertical_ppi == pytest.approx(300)
+
+
+@pytest.mark.parametrize(
+    ("image_width", "image_height"),
+    [
+        (0, 1200),
+        (-100, 1200),
+        (1200, 0),
+        (1200, -100),
+    ],
+)
+def test_calculate_effective_resolution_invalid_image_dimensions(
+    image_width,
+    image_height,
+):
+    placement = ImagePlacement(
+        x=0,
+        y=0,
+        width=360,
+        height=360,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Image dimensions must be positive",
+    ):
+        calculate_effective_resolution(
+            image_width=image_width,
+            image_height=image_height,
+            placement=placement,
+        )
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [
+        (0, 360),
+        (-100, 360),
+        (360, 0),
+        (360, -100),
+    ],
+)
+def test_calculate_effective_resolution_invalid_placement_dimensions(
+    width,
+    height,
+):
+    placement = ImagePlacement(
+        x=0,
+        y=0,
+        width=width,
+        height=height,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Placement dimensions must be positive",
+    ):
+        calculate_effective_resolution(
+            image_width=1200,
+            image_height=1200,
+            placement=placement,
+        )
+
+
+def test_get_effective_resolution(tmp_path):
+    image_path = tmp_path / "illustration.png"
+
+    Image.new(
+        "RGB",
+        (1200, 1800),
+        "white",
+    ).save(image_path)
+
+    placement = ImagePlacement(
+        x=36,
+        y=36,
+        width=288,
+        height=432,
+    )
+
+    resolution = get_effective_resolution(
+        path=image_path,
+        placement=placement,
+    )
+
+    assert resolution.horizontal_ppi == pytest.approx(300)
+    assert resolution.vertical_ppi == pytest.approx(300)
+    assert resolution.minimum_ppi == pytest.approx(300)
+
+
+def test_get_effective_resolution_missing_file(tmp_path):
+    image_path = tmp_path / "missing.png"
+
+    placement = ImagePlacement(
+        x=0,
+        y=0,
+        width=360,
+        height=360,
+    )
+
+    with pytest.raises(FileNotFoundError):
+        get_effective_resolution(
+            path=image_path,
+            placement=placement,
+        )
