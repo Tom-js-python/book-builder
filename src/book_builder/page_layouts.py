@@ -3,11 +3,16 @@ from xml.sax.saxutils import escape
 
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph
 
 from book_builder.geometry import PageGeometry
-from book_builder.image_processing import calculate_image_placement
+from book_builder.image_processing import (
+    calculate_image_placement,
+    fit_image,
+    prepare_grayscale_image,
+)
 from book_builder.models import (
     BookMetadata,
     StoryPage,
@@ -256,3 +261,144 @@ def draw_story_page(
         height=placement.height,
         mask="auto",
     )
+
+
+def draw_meet_the_cats_page(
+    canvas: Canvas,
+    metadata: BookMetadata,
+    geometry: PageGeometry,
+    content: SupportingContent,
+    photo_path: Path | None = None,
+) -> None:
+    """Draw the introductory page about the real cats."""
+    font_family = metadata.interior_font
+
+    heading_font_size = 30
+    body_font_size = 18
+    caption_font_size = 12
+
+    heading_gap = 48
+    caption_gap = 8
+    body_gap = 36
+    paragraph_spacing = 14
+
+    heading = create_centered_paragraph(
+        content.heading,
+        f"{font_family}-ExtraBold",
+        heading_font_size,
+    )
+
+    _, heading_height = heading.wrap(
+        geometry.content_width,
+        geometry.content_height,
+    )
+
+    body_paragraphs = [
+        create_centered_paragraph(
+            text,
+            f"{font_family}-Regular",
+            body_font_size,
+        )
+        for text in content.paragraphs
+    ]
+
+    body_heights = [
+        paragraph.wrap(
+            geometry.content_width,
+            geometry.content_height,
+        )[1]
+        for paragraph in body_paragraphs
+    ]
+
+    body_height = sum(body_heights) + paragraph_spacing * (len(body_paragraphs) - 1)
+
+    caption = None
+    caption_height = 0
+
+    if photo_path is not None and metadata.photo_caption:
+        caption = create_centered_paragraph(
+            metadata.photo_caption,
+            f"{font_family}-Italic",
+            caption_font_size,
+        )
+
+        _, caption_height = caption.wrap(
+            geometry.content_width,
+            geometry.content_height,
+        )
+
+    fixed_height = heading_height + heading_gap + body_height
+
+    if photo_path is not None:
+        fixed_height += body_gap
+
+        if caption is not None:
+            fixed_height += caption_gap + caption_height
+
+    if fixed_height > geometry.content_height:
+        raise ValueError("Meet the Cats content exceeds the available page height.")
+
+    photo = None
+    photo_width = 0
+    photo_height = 0
+
+    if photo_path is not None:
+        available_photo_height = geometry.content_height - fixed_height
+
+        if available_photo_height <= 0:
+            raise ValueError("Insufficient space for the Meet the Cats photo.")
+
+        photo = prepare_grayscale_image(
+            photo_path,
+            brightness=metadata.photo_brightness,
+            contrast=metadata.photo_contrast,
+        )
+
+        placement = fit_image(
+            image_width=photo.width,
+            image_height=photo.height,
+            box_x=0,
+            box_y=0,
+            box_width=geometry.content_width,
+            box_height=available_photo_height,
+        )
+
+        photo_width = placement.width
+        photo_height = placement.height
+
+    total_height = fixed_height + photo_height
+
+    top = geometry.center_y + total_height / 2
+
+    # Draw the heading.
+    top -= heading_height
+    heading.drawOn(canvas, geometry.left, top)
+    top -= heading_gap
+
+    # Draw the photograph and optional caption.
+    if photo is not None:
+        top -= photo_height
+
+        canvas.drawImage(
+            ImageReader(photo),
+            geometry.center_x - photo_width / 2,
+            top,
+            width=photo_width,
+            height=photo_height,
+        )
+
+        if caption is not None:
+            top -= caption_gap + caption_height
+            caption.drawOn(canvas, geometry.left, top)
+
+        top -= body_gap
+
+    # Draw the introductory paragraphs.
+    for paragraph, height in zip(
+        body_paragraphs,
+        body_heights,
+        strict=True,
+    ):
+        top -= height
+        paragraph.drawOn(canvas, geometry.left, top)
+        top -= paragraph_spacing

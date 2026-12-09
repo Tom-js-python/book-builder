@@ -103,6 +103,40 @@ def builtin_pdf_fonts():
         yield
 
 
+@pytest.fixture
+def book_with_meet_the_cats(book_with_copyright):
+    book_dir = book_with_copyright
+
+    fixtures_dir = Path(__file__).parent / "fixtures"
+
+    backmatter_dir = book_dir / "backmatter"
+    backmatter_dir.mkdir()
+
+    content = (fixtures_dir / "MeetTheCats.txt").read_text(encoding="utf-8")
+
+    (backmatter_dir / "MeetTheCats.txt").write_text(
+        content,
+        encoding="utf-8",
+    )
+
+    with Image.new(
+        "RGB",
+        (600, 300),
+        (120, 80, 40),
+    ) as image:
+        image.save(backmatter_dir / "MeetTheCats.png")
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text += "\nPhoto Brightness: 1.2\nPhoto Contrast: 0.95\n"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    return book_dir
+
+
 def test_build_title_page(book_dir, tmp_path):
     fonts_dir = tmp_path / "fonts"
     output_path = book_dir / "output" / "title_page.pdf"
@@ -729,3 +763,144 @@ def test_progress_callback_after_page_completion(
     assert completed_pages == list(range(1, 9))
 
     canvas.save.assert_called_once_with()
+
+
+def test_generate_interior_with_meet_the_cats(
+    book_with_meet_the_cats,
+    tmp_path,
+    builtin_pdf_fonts,
+):
+    book_dir = book_with_meet_the_cats
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    completed_pages: list[int] = []
+
+    result = build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+        on_page_complete=completed_pages.append,
+    )
+
+    assert result == output_path
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 10
+
+    assert completed_pages == list(range(1, 11))
+
+    meet_the_cats_page = reader.pages[8]
+    blank_page = reader.pages[9]
+
+    text = " ".join(meet_the_cats_page.extract_text().split())
+
+    assert "Meet the Real Cats!" in text
+
+    assert ("These are two real Siamese cats who live with Example Author.") in text
+
+    assert ("They inspired this magical adventure.") in text
+
+    assert "Two cats sitting together." in text
+
+    assert "${" not in text
+
+    assert len(meet_the_cats_page.images) == 1
+
+    embedded_photo = meet_the_cats_page.images[0].image
+
+    assert embedded_photo.size == (600, 300)
+    assert embedded_photo.mode == "L"
+
+    assert blank_page.extract_text().strip() == ""
+    assert len(blank_page.images) == 0
+
+    for page in reader.pages:
+        assert float(page.mediabox.width) == 612
+        assert float(page.mediabox.height) == 792
+
+
+def test_generate_double_sided_meet_the_cats(
+    book_with_meet_the_cats,
+    tmp_path,
+    builtin_pdf_fonts,
+):
+    book_dir = book_with_meet_the_cats
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Illustration Printing: Single-Sided",
+        "Illustration Printing: Double-Sided",
+    )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    completed_pages: list[int] = []
+
+    build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+        on_page_complete=completed_pages.append,
+    )
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 6
+
+    assert completed_pages == list(range(1, 7))
+
+    last_page = reader.pages[-1]
+
+    assert "Meet the Real Cats!" in (last_page.extract_text())
+
+    assert len(last_page.images) == 1
+
+
+def test_generate_meet_the_cats_without_photo(
+    book_with_meet_the_cats,
+    tmp_path,
+    builtin_pdf_fonts,
+):
+    book_dir = book_with_meet_the_cats
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Meet the Cats Photo: MeetTheCats.png",
+        "Meet the Cats Photo: None",
+    )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+    )
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 10
+
+    meet_the_cats_page = reader.pages[8]
+
+    text = " ".join(meet_the_cats_page.extract_text().split())
+
+    assert "Meet the Real Cats!" in text
+
+    assert ("They inspired this magical adventure.") in text
+
+    assert "Two cats sitting together." not in text
+
+    assert len(meet_the_cats_page.images) == 0

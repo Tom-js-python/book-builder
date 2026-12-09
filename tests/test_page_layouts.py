@@ -2,6 +2,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from PIL import Image
 from reportlab.lib.enums import TA_CENTER
 
 from book_builder.geometry import PageGeometry
@@ -11,6 +12,7 @@ from book_builder.models import StoryPage, SupportingContent
 from book_builder.page_layouts import (
     draw_centered_paragraph,
     draw_copyright_page,
+    draw_meet_the_cats_page,
     draw_story_page,
     draw_title_page,
 )
@@ -51,6 +53,31 @@ def story_page():
         story_text="Two little cats\\nlived beside a forest.",
         illustration_description="Two cats beside a forest.",
     )
+
+
+@pytest.fixture
+def meet_the_cats_content():
+    return SupportingContent(
+        heading="Meet the Real Cats!",
+        paragraphs=[
+            "These are two real Siamese cats.",
+            "They inspired this magical adventure.",
+        ],
+    )
+
+
+@pytest.fixture
+def meet_the_cats_photo(tmp_path):
+    photo_path = tmp_path / "MeetTheCats.png"
+
+    with Image.new(
+        "RGB",
+        (600, 300),
+        "grey",
+    ) as image:
+        image.save(photo_path)
+
+    return photo_path
 
 
 def test_draw_centered_paragraph(canvas, geometry):
@@ -550,3 +577,316 @@ def test_story_page_text_fits_exactly(
     )
 
     canvas.drawImage.assert_called_once()
+
+
+def test_draw_meet_the_cats_page(
+    canvas,
+    metadata,
+    geometry,
+    meet_the_cats_content,
+    meet_the_cats_photo,
+):
+    metadata.photo_brightness = 1.2
+    metadata.photo_contrast = 0.95
+    metadata.photo_caption = "Two cats snuggling together."
+
+    heading = Mock()
+    heading.wrap.return_value = (540, 36)
+
+    paragraph_one = Mock()
+    paragraph_one.wrap.return_value = (540, 43.2)
+
+    paragraph_two = Mock()
+    paragraph_two.wrap.return_value = (540, 21.6)
+
+    caption = Mock()
+    caption.wrap.return_value = (540, 14.4)
+
+    with Image.new("L", (600, 300)) as photo:
+        with (
+            patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+            patch("book_builder.page_layouts.prepare_grayscale_image") as mock_prepare,
+            patch("book_builder.page_layouts.ImageReader") as mock_reader,
+        ):
+            mock_create.side_effect = [
+                heading,
+                paragraph_one,
+                paragraph_two,
+                caption,
+            ]
+
+            mock_prepare.return_value = photo
+
+            draw_meet_the_cats_page(
+                canvas,
+                metadata,
+                geometry,
+                meet_the_cats_content,
+                meet_the_cats_photo,
+            )
+
+        mock_reader.assert_called_once_with(photo)
+
+    mock_prepare.assert_called_once_with(
+        meet_the_cats_photo,
+        brightness=1.2,
+        contrast=0.95,
+    )
+
+    assert mock_create.call_count == 4
+
+    calls = mock_create.call_args_list
+
+    assert calls[0].args == (
+        meet_the_cats_content.heading,
+        "Nunito-ExtraBold",
+        30,
+    )
+
+    assert calls[1].args == (
+        meet_the_cats_content.paragraphs[0],
+        "Nunito-Regular",
+        18,
+    )
+
+    assert calls[2].args == (
+        meet_the_cats_content.paragraphs[1],
+        "Nunito-Regular",
+        18,
+    )
+
+    assert calls[3].args == (
+        metadata.photo_caption,
+        "Nunito-Italic",
+        12,
+    )
+
+    for paragraph in [
+        heading,
+        paragraph_one,
+        paragraph_two,
+        caption,
+    ]:
+        paragraph.wrap.assert_called_once_with(
+            540,
+            720,
+        )
+
+    heading.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(605.6),
+    )
+
+    canvas.drawImage.assert_called_once_with(
+        mock_reader.return_value,
+        36,
+        pytest.approx(287.6),
+        width=540,
+        height=270,
+    )
+
+    caption.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(265.2),
+    )
+
+    paragraph_one.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(186),
+    )
+
+    paragraph_two.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(150.4),
+    )
+
+
+def test_draw_meet_the_cats_page_without_photo(
+    canvas,
+    metadata,
+    geometry,
+    meet_the_cats_content,
+):
+    metadata.photo_caption = "An unused caption."
+
+    heading = Mock()
+    heading.wrap.return_value = (540, 36)
+
+    paragraph_one = Mock()
+    paragraph_one.wrap.return_value = (540, 43.2)
+
+    paragraph_two = Mock()
+    paragraph_two.wrap.return_value = (540, 21.6)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.prepare_grayscale_image") as mock_prepare,
+    ):
+        mock_create.side_effect = [
+            heading,
+            paragraph_one,
+            paragraph_two,
+        ]
+
+        draw_meet_the_cats_page(
+            canvas,
+            metadata,
+            geometry,
+            meet_the_cats_content,
+        )
+
+    assert mock_create.call_count == 3
+
+    mock_prepare.assert_not_called()
+    canvas.drawImage.assert_not_called()
+
+    heading.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(441.4),
+    )
+
+    paragraph_one.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(350.2),
+    )
+
+    paragraph_two.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        pytest.approx(314.6),
+    )
+
+
+def test_draw_meet_the_cats_page_without_caption(
+    canvas,
+    metadata,
+    geometry,
+    meet_the_cats_content,
+    meet_the_cats_photo,
+):
+    metadata.photo_caption = None
+
+    heading = Mock()
+    heading.wrap.return_value = (540, 36)
+
+    paragraph_one = Mock()
+    paragraph_one.wrap.return_value = (540, 43.2)
+
+    paragraph_two = Mock()
+    paragraph_two.wrap.return_value = (540, 21.6)
+
+    with Image.new("L", (600, 300)) as photo:
+        with (
+            patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+            patch("book_builder.page_layouts.prepare_grayscale_image") as mock_prepare,
+            patch("book_builder.page_layouts.ImageReader"),
+        ):
+            mock_create.side_effect = [
+                heading,
+                paragraph_one,
+                paragraph_two,
+            ]
+
+            mock_prepare.return_value = photo
+
+            draw_meet_the_cats_page(
+                canvas,
+                metadata,
+                geometry,
+                meet_the_cats_content,
+                meet_the_cats_photo,
+            )
+
+    assert mock_create.call_count == 3
+
+    canvas.drawImage.assert_called_once()
+
+    heading.drawOn.assert_called_once()
+    paragraph_one.drawOn.assert_called_once()
+    paragraph_two.drawOn.assert_called_once()
+
+
+def test_meet_the_cats_content_overflow(
+    canvas,
+    metadata,
+    geometry,
+    meet_the_cats_content,
+):
+    paragraph = Mock()
+    paragraph.wrap.return_value = (540, 300)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.prepare_grayscale_image") as mock_prepare,
+    ):
+        mock_create.return_value = paragraph
+
+        with pytest.raises(
+            ValueError,
+            match=("Meet the Cats content exceeds the available page height"),
+        ):
+            draw_meet_the_cats_page(
+                canvas,
+                metadata,
+                geometry,
+                meet_the_cats_content,
+            )
+
+    paragraph.drawOn.assert_not_called()
+    mock_prepare.assert_not_called()
+    canvas.drawImage.assert_not_called()
+
+
+def test_meet_the_cats_insufficient_photo_space(
+    canvas,
+    metadata,
+    geometry,
+    meet_the_cats_content,
+    meet_the_cats_photo,
+):
+    metadata.photo_caption = None
+
+    heading = Mock()
+    heading.wrap.return_value = (540, 36)
+
+    paragraph_one = Mock()
+    paragraph_one.wrap.return_value = (540, 293)
+
+    paragraph_two = Mock()
+    paragraph_two.wrap.return_value = (540, 293)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.prepare_grayscale_image") as mock_prepare,
+    ):
+        mock_create.side_effect = [
+            heading,
+            paragraph_one,
+            paragraph_two,
+        ]
+
+        with pytest.raises(
+            ValueError,
+            match=("Insufficient space for the Meet the Cats photo"),
+        ):
+            draw_meet_the_cats_page(
+                canvas,
+                metadata,
+                geometry,
+                meet_the_cats_content,
+                meet_the_cats_photo,
+            )
+
+    mock_prepare.assert_not_called()
+
+    heading.drawOn.assert_not_called()
+    paragraph_one.drawOn.assert_not_called()
+    paragraph_two.drawOn.assert_not_called()
+
+    canvas.drawImage.assert_not_called()

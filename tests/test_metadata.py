@@ -212,3 +212,47 @@ def test_convert_empty_title_page_title():
     result = convert_metadata(raw_data)
 
     assert result["title_page_title"] is None
+
+
+def test_load_metadata_photo_enhancement(tmp_path):
+    fixture_path = Path(__file__).parent / "fixtures" / "metadata.txt"
+
+    text = fixture_path.read_text(encoding="utf-8")
+
+    text += "\nPhoto Brightness: 1.2\nPhoto Contrast: 0.95\n"
+
+    metadata_path = tmp_path / "metadata.txt"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    metadata = load_metadata(metadata_path)
+
+    assert metadata.photo_brightness == 1.2
+    assert metadata.photo_contrast == 0.95
+
+    assert isinstance(metadata.photo_brightness, float)
+    assert isinstance(metadata.photo_contrast, float)
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "Photo Brightness",
+        "Photo Contrast",
+    ],
+)
+def test_load_metadata_invalid_photo_enhancement(
+    tmp_path,
+    field_name,
+):
+    fixture_path = Path(__file__).parent / "fixtures" / "metadata.txt"
+
+    text = fixture_path.read_text(encoding="utf-8")
+    text += f"\n{field_name}: invalid\n"
+
+    metadata_path = tmp_path / "metadata.txt"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_metadata(metadata_path)

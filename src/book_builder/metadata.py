@@ -130,6 +130,8 @@ def convert_metadata(raw_data: dict[str, str]) -> dict[str, Any]:
         "page_numbers": parse_page_numbers,
         "ai_generated_text": parse_boolean,
         "ai_generated_illustrations": parse_boolean,
+        "photo_brightness": float,
+        "photo_contrast": float,
     }
 
     for key, converter in converters.items():

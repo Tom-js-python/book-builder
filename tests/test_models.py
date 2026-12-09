@@ -293,3 +293,51 @@ def test_story_page_display_text(story_text, expected):
 
     assert page.display_text == expected
     assert page.story_text == story_text
+
+
+def test_photo_enhancement_defaults():
+    metadata = load_metadata(Path(__file__).parent / "fixtures" / "metadata.txt")
+
+    assert metadata.photo_brightness == 1.0
+    assert metadata.photo_contrast == 1.0
+
+
+def test_custom_photo_enhancement_values():
+    metadata = load_metadata(Path(__file__).parent / "fixtures" / "metadata.txt")
+
+    data = metadata.model_dump()
+
+    data["photo_brightness"] = 1.2
+    data["photo_contrast"] = 0.95
+
+    updated_metadata = BookMetadata.model_validate(data)
+
+    assert updated_metadata.photo_brightness == 1.2
+    assert updated_metadata.photo_contrast == 0.95
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("photo_brightness", 0),
+        ("photo_brightness", -0.5),
+        ("photo_contrast", 0),
+        ("photo_contrast", -0.5),
+    ],
+)
+def test_invalid_photo_enhancement_values(
+    field_name,
+    value,
+):
+    metadata = load_metadata(Path(__file__).parent / "fixtures" / "metadata.txt")
+
+    data = metadata.model_dump()
+    data[field_name] = value
+
+    with pytest.raises(ValidationError) as exc_info:
+        BookMetadata.model_validate(data)
+
+    assert any(
+        error["loc"] == (field_name,) and error["type"] == "greater_than"
+        for error in exc_info.value.errors()
+    )
