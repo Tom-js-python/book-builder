@@ -6,7 +6,9 @@ from reportlab.pdfgen.canvas import Canvas
 from book_builder.book import load_book
 from book_builder.geometry import PageGeometry
 from book_builder.page_layouts import (
+    draw_activity_page,
     draw_copyright_page,
+    draw_meet_the_cats_page,
     draw_story_page,
     draw_title_page,
 )
@@ -88,6 +90,17 @@ def build_interior(
     if copyright_content is None:
         raise ValueError("Missing copyright page content.")
 
+    meet_the_cats_content = book.backmatter.get("MeetTheCats")
+
+    meet_the_cats_photo_path = None
+
+    if metadata.meet_the_cats_photo:
+        meet_the_cats_photo_path = (
+            book_dir / "backmatter" / metadata.meet_the_cats_photo
+        )
+
+    activity_content = book.backmatter.get("DrawYourOwnAdventure")
+
     output_path.parent.mkdir(
         parents=True,
         exist_ok=True,
@@ -150,6 +163,33 @@ def build_interior(
         finish_page()
 
         # Blank reverse for single-sided illustrations
+        if metadata.illustration_printing.lower() == "single-sided":
+            finish_page()
+
+    if meet_the_cats_content is not None:
+        draw_meet_the_cats_page(
+            canvas,
+            metadata,
+            geometry,
+            meet_the_cats_content,
+            meet_the_cats_photo_path,
+        )
+
+        finish_page()
+
+        if metadata.illustration_printing.lower() == "single-sided":
+            finish_page()
+
+    if activity_content is not None:
+        draw_activity_page(
+            canvas,
+            metadata,
+            geometry,
+            activity_content,
+        )
+
+        finish_page()
+
         if metadata.illustration_printing.lower() == "single-sided":
             finish_page()
 

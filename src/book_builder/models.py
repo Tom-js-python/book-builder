@@ -65,6 +65,8 @@ class BookMetadata(BaseModel):
     # Supporting artwork
     title_illustration: str | None = None
     meet_the_cats_photo: str | None = None
+    photo_brightness: float = Field(default=1.0, gt=0)
+    photo_contrast: float = Field(default=1.0, gt=0)
     photo_caption: str | None = None
 
     # AI disclosure

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageOps
 
 
 @dataclass(frozen=True)
@@ -72,3 +72,28 @@ def calculate_image_placement(
         box_width=box_width,
         box_height=box_height,
     )
+
+
+def prepare_grayscale_image(
+    path: Path,
+    *,
+    brightness: float = 1.0,
+    contrast: float = 1.0,
+) -> Image.Image:
+    """Prepare a grayscale image for black-and-white printing."""
+    if brightness <= 0:
+        raise ValueError("Brightness must be positive.")
+
+    if contrast <= 0:
+        raise ValueError("Contrast must be positive.")
+
+    with Image.open(path) as source:
+        image = ImageOps.grayscale(source)
+
+    if brightness != 1.0:
+        image = ImageEnhance.Brightness(image).enhance(brightness)
+
+    if contrast != 1.0:
+        image = ImageEnhance.Contrast(image).enhance(contrast)
+
+    return image
