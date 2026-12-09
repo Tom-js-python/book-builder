@@ -73,6 +73,8 @@ def build_interior(
     book = load_book(book_dir)
     metadata = book.metadata
 
+    single_sided = metadata.illustration_printing.strip().lower() == "single-sided"
+
     geometry = PageGeometry.from_metadata(metadata)
 
     register_fonts(
@@ -163,7 +165,7 @@ def build_interior(
         finish_page()
 
         # Blank reverse for single-sided illustrations
-        if metadata.illustration_printing.lower() == "single-sided":
+        if single_sided:
             finish_page()
 
     if meet_the_cats_content is not None:
@@ -177,7 +179,7 @@ def build_interior(
 
         finish_page()
 
-        if metadata.illustration_printing.lower() == "single-sided":
+        if single_sided:
             finish_page()
 
     if activity_content is not None:
@@ -190,7 +192,7 @@ def build_interior(
 
         finish_page()
 
-        if metadata.illustration_printing.lower() == "single-sided":
+        if single_sided:
             finish_page()
 
     canvas.save()
