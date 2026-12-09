@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 
 from reportlab.pdfgen.canvas import Canvas
@@ -6,6 +7,7 @@ from book_builder.book import load_book
 from book_builder.geometry import PageGeometry
 from book_builder.page_layouts import (
     draw_copyright_page,
+    draw_story_page,
     draw_title_page,
 )
 from book_builder.typography import register_fonts
@@ -62,6 +64,8 @@ def build_interior(
     book_dir: Path,
     fonts_dir: Path,
     output_path: Path,
+    *,
+    on_page_complete: Callable[[int], None] | None = None,
 ) -> Path:
     """Generate the book's interior PDF."""
     book = load_book(book_dir)
@@ -97,6 +101,18 @@ def build_interior(
     canvas.setTitle(metadata.main_title)
     canvas.setAuthor(metadata.author)
 
+    completed_pages = 0
+
+    def finish_page() -> None:
+        """Finish the current page and report progress."""
+        nonlocal completed_pages
+
+        canvas.showPage()
+        completed_pages += 1
+
+        if on_page_complete is not None:
+            on_page_complete(completed_pages)
+
     # Page 1: Title page
     draw_title_page(
         canvas,
@@ -105,7 +121,7 @@ def build_interior(
         illustration_path,
     )
 
-    canvas.showPage()
+    finish_page()
 
     # Page 2: Copyright page
     draw_copyright_page(
@@ -115,7 +131,27 @@ def build_interior(
         copyright_content,
     )
 
-    canvas.showPage()
+    finish_page()
+
+    # Illustrated story pages
+    for story_page in book.manuscript.pages:
+        illustration_path = (
+            book_dir / "illustrations" / f"Image{story_page.page_number:02d}.png"
+        )
+
+        draw_story_page(
+            canvas,
+            metadata,
+            geometry,
+            story_page,
+            illustration_path,
+        )
+
+        finish_page()
+
+        # Blank reverse for single-sided illustrations
+        if metadata.illustration_printing.lower() == "single-sided":
+            finish_page()
 
     canvas.save()
 

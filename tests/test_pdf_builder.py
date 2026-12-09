@@ -29,10 +29,12 @@ def book_dir(tmp_path):
     metadata_dir = tmp_path / "metadata"
     manuscript_dir = tmp_path / "manuscript"
     frontmatter_dir = tmp_path / "frontmatter"
+    illustrations_dir = tmp_path / "illustrations"
 
     metadata_dir.mkdir()
     manuscript_dir.mkdir()
     frontmatter_dir.mkdir()
+    illustrations_dir.mkdir()
 
     (metadata_dir / "metadata.txt").write_text(
         metadata_text,
@@ -46,6 +48,14 @@ def book_dir(tmp_path):
 
     with Image.new("RGB", (200, 300), "white") as image:
         image.save(frontmatter_dir / "TitleIllustration.png")
+
+    for page_number in range(1, 4):
+        with Image.new(
+            "RGB",
+            (200 + page_number * 10, 300),
+            "white",
+        ) as image:
+            image.save(illustrations_dir / f"Image{page_number:02d}.png")
 
     return tmp_path
 
@@ -268,6 +278,7 @@ def test_build_interior(book_with_copyright, tmp_path):
         patch("book_builder.pdf_builder.Canvas") as mock_canvas_class,
         patch("book_builder.pdf_builder.draw_title_page") as mock_draw_title,
         patch("book_builder.pdf_builder.draw_copyright_page") as mock_draw_copyright,
+        patch("book_builder.pdf_builder.draw_story_page") as mock_draw_story,
     ):
         canvas = mock_canvas_class.return_value
 
@@ -276,6 +287,7 @@ def test_build_interior(book_with_copyright, tmp_path):
             mock_draw_copyright,
             "draw_copyright",
         )
+        canvas.attach_mock(mock_draw_story, "draw_story")
 
         result = build_interior(
             book_dir,
@@ -336,10 +348,9 @@ def test_build_interior(book_with_copyright, tmp_path):
 
     assert "First edition, 2026" in (copyright_content.paragraphs)
 
-    assert canvas.showPage.call_count == 2
-    canvas.save.assert_called_once_with()
+    assert mock_draw_story.call_count == 3
 
-    assert canvas.mock_calls == [
+    expected_calls = [
         call.setTitle("The Enchanted Forest"),
         call.setAuthor("Example Author"),
         call.draw_title(
@@ -356,8 +367,50 @@ def test_build_interior(book_with_copyright, tmp_path):
             copyright_content,
         ),
         call.showPage(),
-        call.save(),
     ]
+
+    for page_number, story_call in enumerate(
+        mock_draw_story.call_args_list,
+        start=1,
+    ):
+        (
+            story_canvas,
+            story_metadata,
+            story_geometry,
+            story_page,
+            story_illustration_path,
+        ) = story_call.args
+
+        assert story_canvas is canvas
+        assert story_metadata is metadata
+        assert story_geometry is geometry
+
+        assert story_page.page_number == page_number
+
+        expected_path = book_dir / "illustrations" / f"Image{page_number:02d}.png"
+
+        assert story_illustration_path == expected_path
+
+        expected_calls.extend(
+            [
+                call.draw_story(
+                    canvas,
+                    metadata,
+                    geometry,
+                    story_page,
+                    expected_path,
+                ),
+                call.showPage(),
+                call.showPage(),
+            ]
+        )
+
+    expected_calls.append(call.save())
+
+    assert canvas.showPage.call_count == 8
+    canvas.save.assert_called_once_with()
+
+    assert canvas.mock_calls == expected_calls
 
 
 def test_build_interior_missing_copyright(
@@ -409,6 +462,7 @@ def test_build_interior_without_title_illustration(
         patch("book_builder.pdf_builder.Canvas"),
         patch("book_builder.pdf_builder.draw_title_page") as mock_draw_title,
         patch("book_builder.pdf_builder.draw_copyright_page"),
+        patch("book_builder.pdf_builder.draw_story_page"),
     ):
         result = build_interior(
             book_dir,
@@ -443,7 +497,7 @@ def test_generate_real_interior(
 
     reader = PdfReader(output_path)
 
-    assert len(reader.pages) == 2
+    assert len(reader.pages) == 8
 
     assert reader.metadata.title == "The Enchanted Forest"
     assert reader.metadata.author == "Example Author"
@@ -473,8 +527,205 @@ def test_generate_real_interior(
 
     assert "ISBN:" not in title_text
     assert "Copyright ©" not in title_text
-
     assert "${" not in copyright_text
 
     assert len(title_page.images) == 1
     assert len(copyright_page.images) == 0
+
+    expected_story_texts = [
+        "Two little cats lived beside an enchanted forest.",
+        (
+            "“Let's explore the forest!” said one of the cats. "
+            "They hurried towards the trees."
+        ),
+        "At last, they discovered a magical little house.",
+    ]
+
+    for page_number, expected_text in enumerate(
+        expected_story_texts,
+        start=1,
+    ):
+        story_page = reader.pages[page_number * 2]
+        blank_page = reader.pages[page_number * 2 + 1]
+
+        actual_text = " ".join(story_page.extract_text().split())
+
+        assert actual_text == expected_text
+
+        assert len(story_page.images) == 1
+
+        embedded_image = story_page.images[0].image
+
+        assert embedded_image.size == (
+            200 + page_number * 10,
+            300,
+        )
+
+        assert blank_page.extract_text().strip() == ""
+        assert len(blank_page.images) == 0
+
+
+def test_generate_double_sided_interior(
+    book_with_copyright,
+    tmp_path,
+    builtin_pdf_fonts,
+):
+    book_dir = book_with_copyright
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Illustration Printing: Single-Sided",
+        "Illustration Printing: Double-Sided",
+    )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+    )
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 5
+
+    for page_number, page in enumerate(
+        reader.pages[2:],
+        start=1,
+    ):
+        assert page.extract_text().strip()
+        assert len(page.images) == 1
+
+        assert page.images[0].image.size == (
+            200 + page_number * 10,
+            300,
+        )
+
+
+def test_generated_story_page_preserves_line_break(
+    book_with_copyright,
+    tmp_path,
+    builtin_pdf_fonts,
+):
+    book_dir = book_with_copyright
+
+    manuscript_path = book_dir / "manuscript" / "story.txt"
+
+    text = manuscript_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Two little cats lived beside an enchanted forest.",
+        "Two little cats\\nlived beside an enchanted forest.",
+    )
+
+    manuscript_path.write_text(
+        text,
+        encoding="utf-8",
+    )
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+    )
+
+    reader = PdfReader(output_path)
+
+    story_page = reader.pages[2]
+
+    lines = [
+        line.strip() for line in story_page.extract_text().splitlines() if line.strip()
+    ]
+
+    assert lines == [
+        "Two little cats",
+        "lived beside an enchanted forest.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("illustration_printing", "expected_page_count"),
+    [
+        ("Single-Sided", 8),
+        ("Double-Sided", 5),
+    ],
+)
+def test_build_interior_progress_callback(
+    book_with_copyright,
+    tmp_path,
+    builtin_pdf_fonts,
+    illustration_printing,
+    expected_page_count,
+):
+    book_dir = book_with_copyright
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Illustration Printing: Single-Sided",
+        f"Illustration Printing: {illustration_printing}",
+    )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    completed_pages: list[int] = []
+
+    build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+        on_page_complete=completed_pages.append,
+    )
+
+    assert completed_pages == list(range(1, expected_page_count + 1))
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == expected_page_count
+
+
+def test_progress_callback_after_page_completion(
+    book_with_copyright,
+    tmp_path,
+):
+    output_path = book_with_copyright / "output" / "interior.pdf"
+
+    completed_pages: list[int] = []
+
+    with (
+        patch("book_builder.pdf_builder.register_fonts"),
+        patch("book_builder.pdf_builder.Canvas") as mock_canvas_class,
+        patch("book_builder.pdf_builder.draw_title_page"),
+        patch("book_builder.pdf_builder.draw_copyright_page"),
+        patch("book_builder.pdf_builder.draw_story_page"),
+    ):
+        canvas = mock_canvas_class.return_value
+
+        def report_progress(page_number: int) -> None:
+            assert canvas.showPage.call_count == page_number
+            canvas.save.assert_not_called()
+
+            completed_pages.append(page_number)
+
+        build_interior(
+            book_with_copyright,
+            tmp_path / "fonts",
+            output_path,
+            on_page_complete=report_progress,
+        )
+
+    assert completed_pages == list(range(1, 9))
+
+    canvas.save.assert_called_once_with()

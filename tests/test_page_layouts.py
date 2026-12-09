@@ -7,10 +7,11 @@ from reportlab.lib.enums import TA_CENTER
 from book_builder.geometry import PageGeometry
 from book_builder.image_processing import ImagePlacement
 from book_builder.metadata import load_metadata
-from book_builder.models import SupportingContent
+from book_builder.models import StoryPage, SupportingContent
 from book_builder.page_layouts import (
     draw_centered_paragraph,
     draw_copyright_page,
+    draw_story_page,
     draw_title_page,
 )
 
@@ -40,6 +41,15 @@ def copyright_content():
             "Copyright © 2026 Example Author.",
             "Independently published.",
         ],
+    )
+
+
+@pytest.fixture
+def story_page():
+    return StoryPage(
+        page_number=1,
+        story_text="Two little cats\\nlived beside a forest.",
+        illustration_description="Two cats beside a forest.",
     )
 
 
@@ -360,3 +370,183 @@ def test_copyright_page_content_overflow(
             )
 
     paragraph.drawOn.assert_not_called()
+
+
+def test_draw_story_page(
+    canvas,
+    metadata,
+    geometry,
+    story_page,
+):
+    illustration_path = Path("Image01.png")
+
+    paragraph = Mock()
+    paragraph.wrap.return_value = (540, 52.8)
+
+    placement = ImagePlacement(
+        x=36,
+        y=63,
+        width=540,
+        height=540,
+    )
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+    ):
+        mock_create.return_value = paragraph
+        mock_placement.return_value = placement
+
+        draw_story_page(
+            canvas,
+            metadata,
+            geometry,
+            story_page,
+            illustration_path,
+        )
+
+    mock_create.assert_called_once_with(
+        "Two little cats\nlived beside a forest.",
+        "Nunito-Regular",
+        22,
+    )
+
+    paragraph.wrap.assert_called_once_with(
+        540,
+        108,
+    )
+
+    paragraph.drawOn.assert_called_once()
+
+    actual_canvas, x, y = paragraph.drawOn.call_args.args
+
+    assert actual_canvas is canvas
+    assert x == 36
+    assert y == pytest.approx(675.6)
+
+    mock_placement.assert_called_once_with(
+        path=illustration_path,
+        box_x=36,
+        box_y=36,
+        box_width=540,
+        box_height=594,
+    )
+
+    canvas.drawImage.assert_called_once_with(
+        str(illustration_path),
+        36,
+        63,
+        width=540,
+        height=540,
+        mask="auto",
+    )
+
+
+def test_story_page_uses_metadata_font_size(
+    canvas,
+    metadata,
+    geometry,
+    story_page,
+):
+    metadata.story_font_size = 18
+
+    paragraph = Mock()
+    paragraph.wrap.return_value = (540, 43.2)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+    ):
+        mock_create.return_value = paragraph
+
+        mock_placement.return_value = ImagePlacement(
+            x=36,
+            y=63,
+            width=540,
+            height=540,
+        )
+
+        draw_story_page(
+            canvas,
+            metadata,
+            geometry,
+            story_page,
+            Path("Image01.png"),
+        )
+
+    mock_create.assert_called_once_with(
+        story_page.display_text,
+        "Nunito-Regular",
+        18,
+    )
+
+
+def test_story_page_text_overflow(
+    canvas,
+    metadata,
+    geometry,
+    story_page,
+):
+    paragraph = Mock()
+    paragraph.wrap.return_value = (540, 132)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+    ):
+        mock_create.return_value = paragraph
+
+        with pytest.raises(
+            ValueError,
+            match=("Story text on page 1 exceeds the available text area"),
+        ):
+            draw_story_page(
+                canvas,
+                metadata,
+                geometry,
+                story_page,
+                Path("Image01.png"),
+            )
+
+    paragraph.drawOn.assert_not_called()
+    mock_placement.assert_not_called()
+    canvas.drawImage.assert_not_called()
+
+
+def test_story_page_text_fits_exactly(
+    canvas,
+    metadata,
+    geometry,
+    story_page,
+):
+    paragraph = Mock()
+    paragraph.wrap.return_value = (540, 108)
+
+    with (
+        patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
+        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+    ):
+        mock_create.return_value = paragraph
+
+        mock_placement.return_value = ImagePlacement(
+            x=36,
+            y=63,
+            width=540,
+            height=540,
+        )
+
+        draw_story_page(
+            canvas,
+            metadata,
+            geometry,
+            story_page,
+            Path("Image01.png"),
+        )
+
+    paragraph.drawOn.assert_called_once_with(
+        canvas,
+        36,
+        648,
+    )
+
+    canvas.drawImage.assert_called_once()

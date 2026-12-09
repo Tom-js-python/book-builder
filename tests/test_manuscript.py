@@ -209,3 +209,20 @@ def test_content_containing_colons():
     assert manuscript.pages[0].illustration_description == (
         "Two cats: one large and one small."
     )
+
+
+def test_parse_manuscript_preserves_intentional_line_breaks():
+    text = (
+        "The Enchanted Forest\n\n"
+        "Page: 1\n"
+        "Story text: Two little cats\\nlived beside a forest.\n"
+        "Illustration: Two cats looking towards a forest.\n"
+    )
+
+    manuscript = parse_manuscript(text)
+
+    page = manuscript.pages[0]
+
+    assert page.story_text == ("Two little cats\\nlived beside a forest.")
+
+    assert page.display_text == ("Two little cats\nlived beside a forest.")

@@ -8,7 +8,11 @@ from reportlab.platypus import Paragraph
 
 from book_builder.geometry import PageGeometry
 from book_builder.image_processing import calculate_image_placement
-from book_builder.models import BookMetadata, SupportingContent
+from book_builder.models import (
+    BookMetadata,
+    StoryPage,
+    SupportingContent,
+)
 
 
 def create_centered_paragraph(
@@ -194,3 +198,61 @@ def draw_copyright_page(
         )
 
         top -= paragraph_spacing
+
+
+def draw_story_page(
+    canvas: Canvas,
+    metadata: BookMetadata,
+    geometry: PageGeometry,
+    story_page: StoryPage,
+    illustration_path: Path,
+) -> None:
+    """Draw an illustrated story page."""
+    font_family = metadata.interior_font
+
+    text_area_height = 108
+    illustration_gap = 18
+
+    paragraph = create_centered_paragraph(
+        story_page.display_text,
+        f"{font_family}-Regular",
+        metadata.story_font_size,
+    )
+
+    _, text_height = paragraph.wrap(
+        geometry.content_width,
+        text_area_height,
+    )
+
+    if text_height > text_area_height:
+        raise ValueError(
+            f"Story text on page {story_page.page_number} "
+            "exceeds the available text area."
+        )
+
+    text_bottom = geometry.top - text_area_height + (text_area_height - text_height) / 2
+
+    illustration_height = geometry.content_height - text_area_height - illustration_gap
+
+    placement = calculate_image_placement(
+        path=illustration_path,
+        box_x=geometry.left,
+        box_y=geometry.bottom,
+        box_width=geometry.content_width,
+        box_height=illustration_height,
+    )
+
+    paragraph.drawOn(
+        canvas,
+        geometry.left,
+        text_bottom,
+    )
+
+    canvas.drawImage(
+        str(illustration_path),
+        placement.x,
+        placement.y,
+        width=placement.width,
+        height=placement.height,
+        mask="auto",
+    )

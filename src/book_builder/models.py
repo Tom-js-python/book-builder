@@ -117,6 +117,11 @@ class StoryPage(BaseModel):
     story_text: str = Field(min_length=1)
     illustration_description: str = Field(min_length=1)
 
+    @property
+    def display_text(self) -> str:
+        """Return story text with intentional line breaks."""
+        return self.story_text.replace("\\n", "\n")
+
 
 class Manuscript(BaseModel):
     """A complete manuscript containing ordered story pages."""
