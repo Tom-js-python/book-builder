@@ -2,10 +2,12 @@ import pytest
 from PIL import Image, UnidentifiedImageError
 
 from book_builder.image_processing import (
+    ImageDiagnostic,
     ImagePlacement,
     ImageResolution,
     calculate_effective_resolution,
     calculate_image_placement,
+    create_image_diagnostic,
     fit_image,
     get_effective_resolution,
     get_image_dimensions,
@@ -506,5 +508,200 @@ def test_get_effective_resolution_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         get_effective_resolution(
             path=image_path,
+            placement=placement,
+        )
+
+
+def test_image_diagnostic(tmp_path):
+    image_path = tmp_path / "illustration.png"
+
+    placement = ImagePlacement(
+        x=36,
+        y=72,
+        width=360,
+        height=432,
+    )
+
+    resolution = ImageResolution(
+        horizontal_ppi=300,
+        vertical_ppi=300,
+    )
+
+    diagnostic = ImageDiagnostic(
+        path=image_path,
+        page_number=3,
+        pixel_width=1500,
+        pixel_height=1800,
+        placement=placement,
+        resolution=resolution,
+    )
+
+    assert diagnostic.path == image_path
+    assert diagnostic.page_number == 3
+    assert diagnostic.pixel_width == 1500
+    assert diagnostic.pixel_height == 1800
+    assert diagnostic.placement == placement
+    assert diagnostic.resolution == resolution
+
+    assert diagnostic.printed_width == pytest.approx(5)
+    assert diagnostic.printed_height == pytest.approx(6)
+
+
+def test_image_diagnostic_fractional_printed_dimensions(tmp_path):
+    diagnostic = ImageDiagnostic(
+        path=tmp_path / "illustration.png",
+        page_number=1,
+        pixel_width=1575,
+        pixel_height=1725,
+        placement=ImagePlacement(
+            x=36,
+            y=36,
+            width=378,
+            height=414,
+        ),
+        resolution=ImageResolution(
+            horizontal_ppi=300,
+            vertical_ppi=300,
+        ),
+    )
+
+    assert diagnostic.printed_width == pytest.approx(5.25)
+    assert diagnostic.printed_height == pytest.approx(5.75)
+
+
+def test_create_image_diagnostic(tmp_path):
+    image_path = tmp_path / "illustration.png"
+
+    Image.new(
+        "RGB",
+        (1200, 1800),
+        "white",
+    ).save(image_path)
+
+    placement = ImagePlacement(
+        x=36,
+        y=72,
+        width=288,
+        height=432,
+    )
+
+    diagnostic = create_image_diagnostic(
+        path=image_path,
+        page_number=5,
+        placement=placement,
+    )
+
+    assert isinstance(diagnostic, ImageDiagnostic)
+
+    assert diagnostic.path == image_path
+    assert diagnostic.page_number == 5
+    assert diagnostic.pixel_width == 1200
+    assert diagnostic.pixel_height == 1800
+    assert diagnostic.placement == placement
+
+    assert diagnostic.printed_width == pytest.approx(4)
+    assert diagnostic.printed_height == pytest.approx(6)
+
+    assert diagnostic.resolution.horizontal_ppi == pytest.approx(300)
+    assert diagnostic.resolution.vertical_ppi == pytest.approx(300)
+    assert diagnostic.resolution.minimum_ppi == pytest.approx(300)
+
+
+def test_create_image_diagnostic_low_resolution(tmp_path):
+    image_path = tmp_path / "illustration.png"
+
+    Image.new(
+        "RGB",
+        (600, 900),
+        "white",
+    ).save(image_path)
+
+    placement = ImagePlacement(
+        x=36,
+        y=36,
+        width=288,
+        height=432,
+    )
+
+    diagnostic = create_image_diagnostic(
+        path=image_path,
+        page_number=3,
+        placement=placement,
+    )
+
+    assert diagnostic.pixel_width == 600
+    assert diagnostic.pixel_height == 900
+
+    assert diagnostic.resolution.horizontal_ppi == pytest.approx(150)
+    assert diagnostic.resolution.vertical_ppi == pytest.approx(150)
+    assert diagnostic.resolution.minimum_ppi == pytest.approx(150)
+
+
+@pytest.mark.parametrize("page_number", [0, -1])
+def test_create_image_diagnostic_invalid_page_number(
+    tmp_path,
+    page_number,
+):
+    image_path = tmp_path / "illustration.png"
+
+    placement = ImagePlacement(
+        x=36,
+        y=36,
+        width=360,
+        height=432,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Page number must be positive",
+    ):
+        create_image_diagnostic(
+            path=image_path,
+            page_number=page_number,
+            placement=placement,
+        )
+
+
+def test_create_image_diagnostic_missing_file(tmp_path):
+    image_path = tmp_path / "missing.png"
+
+    placement = ImagePlacement(
+        x=36,
+        y=36,
+        width=360,
+        height=432,
+    )
+
+    with pytest.raises(FileNotFoundError):
+        create_image_diagnostic(
+            path=image_path,
+            page_number=1,
+            placement=placement,
+        )
+
+
+def test_create_image_diagnostic_invalid_placement(tmp_path):
+    image_path = tmp_path / "illustration.png"
+
+    Image.new(
+        "RGB",
+        (600, 900),
+        "white",
+    ).save(image_path)
+
+    placement = ImagePlacement(
+        x=36,
+        y=36,
+        width=0,
+        height=432,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Placement dimensions must be positive",
+    ):
+        create_image_diagnostic(
+            path=image_path,
+            page_number=1,
             placement=placement,
         )

@@ -10,6 +10,7 @@ from reportlab.platypus import Paragraph
 
 from book_builder.geometry import PageGeometry
 from book_builder.image_processing import (
+    ImagePlacement,
     calculate_image_placement,
     fit_image,
     prepare_grayscale_image,
@@ -127,11 +128,13 @@ def draw_title_page(
     metadata: BookMetadata,
     geometry: PageGeometry,
     illustration_path: Path | None = None,
-) -> None:
+) -> ImagePlacement | None:
     """Draw a book's title page."""
     font_family = metadata.interior_font
 
     top = geometry.top - 12
+
+    placement: ImagePlacement | None = None
 
     if metadata.series_title:
         top = draw_centered_paragraph(
@@ -198,6 +201,8 @@ def draw_title_page(
         credit_top,
     )
 
+    return placement
+
 
 def draw_copyright_page(
     canvas: Canvas,
@@ -263,7 +268,7 @@ def draw_story_page(
     geometry: PageGeometry,
     story_page: StoryPage,
     illustration_path: Path,
-) -> None:
+) -> ImagePlacement:
     """Draw an illustrated story page."""
     font_family = metadata.interior_font
 
@@ -314,6 +319,8 @@ def draw_story_page(
         mask="auto",
     )
 
+    return placement
+
 
 def draw_meet_the_cats_page(
     canvas: Canvas,
@@ -321,7 +328,7 @@ def draw_meet_the_cats_page(
     geometry: PageGeometry,
     content: SupportingContent,
     photo_path: Path | None = None,
-) -> None:
+) -> ImagePlacement | None:
     """Draw the introductory page about the real cats."""
     font_family = metadata.interior_font
 
@@ -333,6 +340,8 @@ def draw_meet_the_cats_page(
     caption_gap = 8
     body_gap = 36
     paragraph_spacing = 14
+
+    placement: ImagePlacement | None = None
 
     heading = create_centered_paragraph(
         content.heading,
@@ -431,12 +440,19 @@ def draw_meet_the_cats_page(
     if photo is not None:
         top -= photo_height
 
-        canvas.drawImage(
-            ImageReader(photo),
-            geometry.center_x - photo_width / 2,
-            top,
+        placement = ImagePlacement(
+            x=geometry.center_x - photo_width / 2,
+            y=top,
             width=photo_width,
             height=photo_height,
+        )
+
+        canvas.drawImage(
+            ImageReader(photo),
+            placement.x,
+            placement.y,
+            width=placement.width,
+            height=placement.height,
         )
 
         if caption is not None:
@@ -454,6 +470,8 @@ def draw_meet_the_cats_page(
         top -= height
         paragraph.drawOn(canvas, geometry.left, top)
         top -= paragraph_spacing
+
+    return placement
 
 
 def draw_activity_page(

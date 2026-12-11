@@ -5,6 +5,11 @@ from reportlab.pdfgen.canvas import Canvas
 
 from book_builder.book import load_book
 from book_builder.geometry import PageGeometry
+from book_builder.image_processing import (
+    ImageDiagnostic,
+    ImagePlacement,
+    create_image_diagnostic,
+)
 from book_builder.page_layouts import (
     draw_activity_page,
     draw_copyright_page,
@@ -72,11 +77,9 @@ def build_interior(
     output_path: Path,
     *,
     on_page_complete: Callable[[int], None] | None = None,
+    on_image_placed: Callable[[ImageDiagnostic], None] | None = None,
 ) -> Path:
     """Generate the book's interior PDF."""
-    book = load_book(book_dir)
-    metadata = book.metadata
-
     book = load_book(book_dir)
 
     validation_result = validate_book(
@@ -145,13 +148,33 @@ def build_interior(
         if on_page_complete is not None:
             on_page_complete(completed_pages)
 
+    def report_image(
+        path: Path | None,
+        placement: ImagePlacement | None,
+    ) -> None:
+        if on_image_placed is None:
+            return
+
+        if path is None or placement is None:
+            return
+
+        diagnostic = create_image_diagnostic(
+            path=path,
+            page_number=completed_pages + 1,
+            placement=placement,
+        )
+
+        on_image_placed(diagnostic)
+
     # Page 1: Title page
-    draw_title_page(
+    placement = draw_title_page(
         canvas,
         metadata,
         geometry,
         illustration_path,
     )
+
+    report_image(illustration_path, placement)
 
     finish_page()
 
@@ -171,13 +194,15 @@ def build_interior(
             book_dir / "illustrations" / f"Image{story_page.page_number:02d}.png"
         )
 
-        draw_story_page(
+        placement = draw_story_page(
             canvas,
             metadata,
             geometry,
             story_page,
             illustration_path,
         )
+
+        report_image(illustration_path, placement)
 
         finish_page()
 
@@ -186,12 +211,17 @@ def build_interior(
             finish_page()
 
     if meet_the_cats_content is not None:
-        draw_meet_the_cats_page(
+        placement = draw_meet_the_cats_page(
             canvas,
             metadata,
             geometry,
             meet_the_cats_content,
             meet_the_cats_photo_path,
+        )
+
+        report_image(
+            meet_the_cats_photo_path,
+            placement,
         )
 
         finish_page()

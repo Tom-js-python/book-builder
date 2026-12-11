@@ -64,6 +64,28 @@ class ImageResolution:
         )
 
 
+@dataclass(frozen=True)
+class ImageDiagnostic:
+    """Diagnostic information about an image placed in a book."""
+
+    path: Path
+    page_number: int
+    pixel_width: int
+    pixel_height: int
+    placement: ImagePlacement
+    resolution: ImageResolution
+
+    @property
+    def printed_width(self) -> float:
+        """Return the printed width in inches."""
+        return self.placement.width / 72
+
+    @property
+    def printed_height(self) -> float:
+        """Return the printed height in inches."""
+        return self.placement.height / 72
+
+
 def get_image_dimensions(path: Path) -> tuple[int, int]:
     """Read the pixel dimensions of an image file."""
     with Image.open(path) as image:
@@ -149,4 +171,31 @@ def get_effective_resolution(
         image_width=image_width,
         image_height=image_height,
         placement=placement,
+    )
+
+
+def create_image_diagnostic(
+    path: Path,
+    page_number: int,
+    placement: ImagePlacement,
+) -> ImageDiagnostic:
+    """Create diagnostics for an image at its printed placement."""
+    if page_number <= 0:
+        raise ValueError("Page number must be positive.")
+
+    pixel_width, pixel_height = get_image_dimensions(path)
+
+    resolution = calculate_effective_resolution(
+        image_width=pixel_width,
+        image_height=pixel_height,
+        placement=placement,
+    )
+
+    return ImageDiagnostic(
+        path=path,
+        page_number=page_number,
+        pixel_width=pixel_width,
+        pixel_height=pixel_height,
+        placement=placement,
+        resolution=resolution,
     )

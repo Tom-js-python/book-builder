@@ -7,6 +7,7 @@ from pypdf import PdfReader
 from reportlab.lib.styles import ParagraphStyle
 
 from book_builder.geometry import PageGeometry
+from book_builder.image_processing import ImageDiagnostic
 from book_builder.pdf_builder import (
     build_interior,
     build_title_page,
@@ -1251,3 +1252,201 @@ def test_validated_book_with_warnings_generates_interior(
     reader = PdfReader(str(output_path))
 
     assert len(reader.pages) == 8
+
+
+@pytest.mark.parametrize(
+    ("printing", "expected_pages", "total_pages"),
+    [
+        ("Single-Sided", [1, 3, 5, 7, 9], 12),
+        ("Double-Sided", [1, 3, 4, 5, 6], 7),
+    ],
+)
+def test_build_interior_image_diagnostics(
+    book_with_activity,
+    tmp_path,
+    builtin_pdf_fonts,
+    printing,
+    expected_pages,
+    total_pages,
+):
+    book_dir = book_with_activity
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Illustration Printing: Single-Sided",
+        f"Illustration Printing: {printing}",
+    )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    diagnostics: list[ImageDiagnostic] = []
+    completed_pages: list[int] = []
+
+    build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+        on_page_complete=completed_pages.append,
+        on_image_placed=diagnostics.append,
+    )
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == total_pages
+    assert completed_pages == list(range(1, total_pages + 1))
+
+    assert len(diagnostics) == 5
+
+    assert [diagnostic.page_number for diagnostic in diagnostics] == expected_pages
+
+    expected_paths = [
+        book_dir / "frontmatter" / "TitleIllustration.png",
+        book_dir / "illustrations" / "Image01.png",
+        book_dir / "illustrations" / "Image02.png",
+        book_dir / "illustrations" / "Image03.png",
+        book_dir / "backmatter" / "MeetTheCats.png",
+    ]
+
+    assert [diagnostic.path for diagnostic in diagnostics] == expected_paths
+
+    expected_dimensions = [
+        (200, 300),
+        (210, 300),
+        (220, 300),
+        (230, 300),
+        (600, 300),
+    ]
+
+    assert [
+        (diagnostic.pixel_width, diagnostic.pixel_height) for diagnostic in diagnostics
+    ] == expected_dimensions
+
+    for diagnostic in diagnostics:
+        page = reader.pages[diagnostic.page_number - 1]
+
+        assert len(page.images) == 1
+
+        assert page.images[0].image.size == (
+            diagnostic.pixel_width,
+            diagnostic.pixel_height,
+        )
+
+        placement = diagnostic.placement
+
+        assert placement.width > 0
+        assert placement.height > 0
+
+        assert placement.x >= 36 - 1e-6
+        assert placement.y >= 36 - 1e-6
+
+        assert placement.x + placement.width <= 576 + 1e-6
+        assert placement.y + placement.height <= 756 + 1e-6
+
+        assert diagnostic.resolution.horizontal_ppi == pytest.approx(
+            diagnostic.pixel_width / (placement.width / 72)
+        )
+
+        assert diagnostic.resolution.vertical_ppi == pytest.approx(
+            diagnostic.pixel_height / (placement.height / 72)
+        )
+
+    actual_image_pages = [
+        page_number
+        for page_number, page in enumerate(reader.pages, start=1)
+        if len(page.images) > 0
+    ]
+
+    assert actual_image_pages == expected_pages
+
+
+@pytest.mark.parametrize(
+    ("has_title_illustration", "has_photo", "expected_pages"),
+    [
+        (False, True, [3, 5, 7, 9]),
+        (True, False, [1, 3, 5, 7]),
+        (False, False, [3, 5, 7]),
+    ],
+)
+def test_build_interior_diagnostics_without_optional_images(
+    book_with_meet_the_cats,
+    tmp_path,
+    builtin_pdf_fonts,
+    has_title_illustration,
+    has_photo,
+    expected_pages,
+):
+    book_dir = book_with_meet_the_cats
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    if not has_title_illustration:
+        text = text.replace(
+            "Title Illustration: TitleIllustration.png",
+            "Title Illustration: None",
+        )
+
+    if not has_photo:
+        text = text.replace(
+            "Meet the Cats Photo: MeetTheCats.png",
+            "Meet the Cats Photo: None",
+        )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    diagnostics: list[ImageDiagnostic] = []
+
+    build_interior(
+        book_dir,
+        tmp_path / "fonts",
+        output_path,
+        on_image_placed=diagnostics.append,
+    )
+
+    assert [diagnostic.page_number for diagnostic in diagnostics] == expected_pages
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 10
+
+    assert [
+        page_number
+        for page_number, page in enumerate(reader.pages, start=1)
+        if len(page.images) > 0
+    ] == expected_pages
+
+
+def test_build_interior_without_image_diagnostic_callback(
+    book_with_meet_the_cats,
+    tmp_path,
+    builtin_pdf_fonts,
+):
+    book_dir = book_with_meet_the_cats
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    with patch(
+        "book_builder.pdf_builder.create_image_diagnostic"
+    ) as mock_create_diagnostic:
+        result = build_interior(
+            book_dir,
+            tmp_path / "fonts",
+            output_path,
+        )
+
+    mock_create_diagnostic.assert_not_called()
+
+    assert result == output_path
+    assert output_path.is_file()
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 10

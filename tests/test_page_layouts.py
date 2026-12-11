@@ -197,7 +197,7 @@ def test_draw_complete_title_page(
 
         mock_placement.return_value = placement
 
-        draw_title_page(
+        result = draw_title_page(
             canvas,
             metadata,
             geometry,
@@ -261,6 +261,8 @@ def test_draw_complete_title_page(
         mask="auto",
     )
 
+    assert result == placement
+
 
 @pytest.mark.parametrize(
     ("has_series", "has_subtitle"),
@@ -290,7 +292,7 @@ def test_title_page_optional_content(
     ):
         mock_draw.return_value = 500
 
-        draw_title_page(
+        result = draw_title_page(
             canvas,
             metadata,
             geometry,
@@ -314,6 +316,8 @@ def test_title_page_optional_content(
 
     mock_placement.assert_not_called()
     canvas.drawImage.assert_not_called()
+
+    assert result is None
 
 
 def test_draw_copyright_page(
@@ -440,7 +444,7 @@ def test_draw_story_page(
         mock_create.return_value = paragraph
         mock_placement.return_value = placement
 
-        draw_story_page(
+        result = draw_story_page(
             canvas,
             metadata,
             geometry,
@@ -483,6 +487,8 @@ def test_draw_story_page(
         height=540,
         mask="auto",
     )
+
+    assert result == placement
 
 
 def test_story_page_uses_metadata_font_size(
@@ -633,7 +639,7 @@ def test_draw_meet_the_cats_page(
 
             mock_prepare.return_value = photo
 
-            draw_meet_the_cats_page(
+            result = draw_meet_the_cats_page(
                 canvas,
                 metadata,
                 geometry,
@@ -720,6 +726,13 @@ def test_draw_meet_the_cats_page(
         pytest.approx(150.4),
     )
 
+    assert isinstance(result, ImagePlacement)
+
+    assert result.x == pytest.approx(36)
+    assert result.y == pytest.approx(287.6)
+    assert result.width == pytest.approx(540)
+    assert result.height == pytest.approx(270)
+
 
 def test_draw_meet_the_cats_page_without_photo(
     canvas,
@@ -748,7 +761,7 @@ def test_draw_meet_the_cats_page_without_photo(
             paragraph_two,
         ]
 
-        draw_meet_the_cats_page(
+        result = draw_meet_the_cats_page(
             canvas,
             metadata,
             geometry,
@@ -777,6 +790,8 @@ def test_draw_meet_the_cats_page_without_photo(
         36,
         pytest.approx(314.6),
     )
+
+    assert result is None
 
 
 def test_draw_meet_the_cats_page_without_caption(
@@ -811,7 +826,7 @@ def test_draw_meet_the_cats_page_without_caption(
 
             mock_prepare.return_value = photo
 
-            draw_meet_the_cats_page(
+            result = draw_meet_the_cats_page(
                 canvas,
                 metadata,
                 geometry,
@@ -826,6 +841,16 @@ def test_draw_meet_the_cats_page_without_caption(
     heading.drawOn.assert_called_once()
     paragraph_one.drawOn.assert_called_once()
     paragraph_two.drawOn.assert_called_once()
+
+    assert isinstance(result, ImagePlacement)
+
+    _, x, y = canvas.drawImage.call_args.args
+    dimensions = canvas.drawImage.call_args.kwargs
+
+    assert result.x == pytest.approx(x)
+    assert result.y == pytest.approx(y)
+    assert result.width == pytest.approx(dimensions["width"])
+    assert result.height == pytest.approx(dimensions["height"])
 
 
 def test_meet_the_cats_content_overflow(
