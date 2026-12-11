@@ -7,6 +7,7 @@ from book_builder.metadata import load_metadata
 from book_builder.models import (
     AgeRange,
     BookMetadata,
+    IllustrationFormat,
     Manuscript,
     StoryPage,
     SupportingContent,
@@ -85,6 +86,82 @@ def test_margins_leave_insufficient_space(valid_metadata_data):
         match="Margins leave insufficient space",
     ):
         BookMetadata.model_validate(valid_metadata_data)
+
+
+def test_illustration_configuration_defaults(valid_metadata_data):
+    valid_metadata_data.pop("illustration_directory")
+    valid_metadata_data.pop("illustration_format")
+
+    metadata = BookMetadata.model_validate(valid_metadata_data)
+
+    assert metadata.illustration_directory == "illustrations"
+    assert metadata.illustration_format is IllustrationFormat.PNG
+
+
+def test_svg_illustration_configuration(valid_metadata_data):
+    valid_metadata_data["illustration_directory"] = "illustrations_vector"
+    valid_metadata_data["illustration_format"] = "svg"
+
+    metadata = BookMetadata.model_validate(valid_metadata_data)
+
+    assert metadata.illustration_directory == "illustrations_vector"
+    assert metadata.illustration_format is IllustrationFormat.SVG
+
+
+def test_invalid_illustration_format(valid_metadata_data):
+    valid_metadata_data["illustration_format"] = "tiff"
+
+    with pytest.raises(ValidationError) as exc_info:
+        BookMetadata.model_validate(valid_metadata_data)
+
+    assert any(
+        error["loc"] == ("illustration_format",) and error["type"] == "enum"
+        for error in exc_info.value.errors()
+    )
+
+
+@pytest.mark.parametrize(
+    ("directory", "expected"),
+    [
+        ("illustrations_vector", "illustrations_vector"),
+        ("artwork/story", "artwork/story"),
+        ("  illustrations_vector  ", "illustrations_vector"),
+    ],
+)
+def test_valid_illustration_directory(
+    valid_metadata_data,
+    directory,
+    expected,
+):
+    valid_metadata_data["illustration_directory"] = directory
+
+    metadata = BookMetadata.model_validate(valid_metadata_data)
+
+    assert metadata.illustration_directory == expected
+
+
+@pytest.mark.parametrize(
+    "directory",
+    [
+        "",
+        "   ",
+        "/illustrations",
+        "../illustrations",
+        "artwork/../illustrations",
+    ],
+)
+def test_invalid_illustration_directory(
+    valid_metadata_data,
+    directory,
+):
+    valid_metadata_data["illustration_directory"] = directory
+
+    with pytest.raises(ValidationError) as exc_info:
+        BookMetadata.model_validate(valid_metadata_data)
+
+    assert any(
+        error["loc"] == ("illustration_directory",) for error in exc_info.value.errors()
+    )
 
 
 @pytest.fixture

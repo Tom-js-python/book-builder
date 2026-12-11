@@ -128,6 +128,7 @@ def convert_metadata(raw_data: dict[str, str]) -> dict[str, Any]:
         "margins": lambda value: parse_measurement(value, "inches"),
         "bleed": parse_bleed,
         "page_numbers": parse_page_numbers,
+        "illustration_format": str.lower,
         "ai_generated_text": parse_boolean,
         "ai_generated_illustrations": parse_boolean,
         "photo_brightness": float,

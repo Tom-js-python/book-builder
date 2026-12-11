@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from book_builder.metadata import (
     convert_metadata,
@@ -14,7 +15,7 @@ from book_builder.metadata import (
     parse_page_numbers,
     parse_trim_size,
 )
-from book_builder.models import BookMetadata
+from book_builder.models import BookMetadata, IllustrationFormat
 
 
 @pytest.mark.parametrize(
@@ -186,6 +187,8 @@ def test_load_metadata():
     assert metadata.story_page_count == 20
     assert metadata.bleed is False
     assert metadata.page_numbers is False
+    assert metadata.illustration_directory == "illustrations"
+    assert metadata.illustration_format is IllustrationFormat.PNG
     assert metadata.ai_generated_text is True
     assert metadata.ai_generated_illustrations is True
     assert metadata.isbn is None
@@ -256,3 +259,76 @@ def test_load_metadata_invalid_photo_enhancement(
 
     with pytest.raises(ValueError):
         load_metadata(metadata_path)
+
+
+@pytest.mark.parametrize(
+    ("format_value", "expected"),
+    [
+        ("SVG", IllustrationFormat.SVG),
+        ("svg", IllustrationFormat.SVG),
+        ("Svg", IllustrationFormat.SVG),
+        ("PNG", IllustrationFormat.PNG),
+    ],
+)
+def test_load_metadata_illustration_configuration(
+    tmp_path,
+    format_value,
+    expected,
+):
+    fixture_path = Path(__file__).parent / "fixtures" / "metadata.txt"
+
+    text = fixture_path.read_text(encoding="utf-8")
+
+    text += (
+        "\nIllustration Directory: artwork/story\n"
+        f"Illustration Format: {format_value}\n"
+    )
+
+    metadata_path = tmp_path / "metadata.txt"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    metadata = load_metadata(metadata_path)
+
+    assert metadata.illustration_directory == "artwork/story"
+    assert metadata.illustration_format is expected
+
+
+def test_load_metadata_invalid_illustration_format(tmp_path):
+    fixture_path = Path(__file__).parent / "fixtures" / "metadata.txt"
+
+    text = fixture_path.read_text(encoding="utf-8")
+    text += "\nIllustration Format: TIFF\n"
+
+    metadata_path = tmp_path / "metadata.txt"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValidationError) as exc_info:
+        load_metadata(metadata_path)
+
+    assert any(
+        error["loc"] == ("illustration_format",) and error["type"] == "enum"
+        for error in exc_info.value.errors()
+    )
+
+
+def test_load_metadata_svg_title_illustration(tmp_path):
+    fixture_path = Path(__file__).parent / "fixtures" / "metadata.txt"
+
+    text = fixture_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Title Illustration: TitleIllustration.png",
+        "Title Illustration: TitleIllustration.svg",
+    )
+
+    metadata_path = tmp_path / "metadata.txt"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    metadata = load_metadata(metadata_path)
+
+    assert metadata.title_illustration == "TitleIllustration.svg"
+    assert metadata.illustration_format is IllustrationFormat.PNG
+    assert metadata.meet_the_cats_photo == "MeetTheCats.png"
