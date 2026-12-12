@@ -5,7 +5,11 @@ import pytest
 
 from book_builder.manuscript import load_manuscript
 from book_builder.metadata import load_metadata
-from book_builder.models import Book, SupportingContent
+from book_builder.models import (
+    Book,
+    IllustrationFormat,
+    SupportingContent,
+)
 from book_builder.typography import FONT_VARIANTS
 from book_builder.validation import (
     BookValidationError,
@@ -451,6 +455,45 @@ def test_validate_existing_book_assets(
     assert result.issues == []
 
 
+@pytest.mark.parametrize(
+    ("directory", "illustration_format"),
+    [
+        ("illustrations_vector", IllustrationFormat.SVG),
+        ("artwork/story", IllustrationFormat.PNG),
+        ("illustrations", IllustrationFormat.SVG),
+    ],
+)
+def test_validate_configured_story_illustrations(
+    book_with_assets,
+    book_dir,
+    directory,
+    illustration_format,
+):
+    book = book_with_assets
+
+    book.metadata.illustration_directory = directory
+    book.metadata.illustration_format = illustration_format
+
+    illustration_dir = book_dir / directory
+    illustration_dir.mkdir(parents=True, exist_ok=True)
+
+    for story_page in book.manuscript.pages:
+        filename = f"Image{story_page.page_number:02d}.{illustration_format.value}"
+
+        (illustration_dir / filename).touch()
+
+    result = ValidationResult()
+
+    validate_book_assets(
+        book,
+        book_dir,
+        result,
+    )
+
+    assert result.is_valid
+    assert result.issues == []
+
+
 def test_validate_missing_story_illustrations(
     book_with_assets,
     book_dir,
@@ -476,6 +519,37 @@ def test_validate_missing_story_illustrations(
         f"Missing story illustration: {first}",
         f"Missing story illustration: {third}",
     ]
+
+
+def test_validate_missing_svg_story_illustration(
+    book_with_assets,
+    book_dir,
+):
+    book = book_with_assets
+
+    book.metadata.illustration_directory = "illustrations_vector"
+    book.metadata.illustration_format = IllustrationFormat.SVG
+
+    illustration_dir = book_dir / "illustrations_vector"
+    illustration_dir.mkdir()
+
+    (illustration_dir / "Image01.svg").touch()
+    (illustration_dir / "Image03.svg").touch()
+
+    missing_path = illustration_dir / "Image02.svg"
+
+    result = ValidationResult()
+
+    validate_book_assets(
+        book,
+        book_dir,
+        result,
+    )
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+
+    assert result.errors[0].message == (f"Missing story illustration: {missing_path}")
 
 
 def test_validate_missing_title_illustration(

@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from book_builder.illustration_paths import get_story_illustration_path
 from book_builder.models import Book
 from book_builder.typography import FONT_VARIANTS
 
@@ -162,8 +163,10 @@ def validate_book_assets(
     metadata = book.metadata
 
     for story_page in book.manuscript.pages:
-        illustration_path = (
-            book_dir / "illustrations" / f"Image{story_page.page_number:02d}.png"
+        illustration_path = get_story_illustration_path(
+            book_dir=book_dir,
+            metadata=metadata,
+            page_number=story_page.page_number,
         )
 
         if not illustration_path.is_file():

@@ -498,6 +498,69 @@ def test_build_interior(book_with_copyright, tmp_path):
     assert canvas.mock_calls == expected_calls
 
 
+@pytest.mark.parametrize(
+    ("directory", "illustration_format"),
+    [
+        ("illustrations_vector", "SVG"),
+        ("artwork/story", "PNG"),
+        ("illustrations", "SVG"),
+    ],
+)
+def test_build_interior_configured_illustration_paths(
+    book_with_copyright,
+    tmp_path,
+    directory,
+    illustration_format,
+):
+    book_dir = book_with_copyright
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text += (
+        f"\nIllustration Directory: {directory}\n"
+        f"Illustration Format: {illustration_format}\n"
+    )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    with (
+        patch("book_builder.pdf_builder.register_fonts"),
+        patch("book_builder.pdf_builder.Canvas") as mock_canvas,
+        patch("book_builder.pdf_builder.draw_title_page") as mock_draw_title,
+        patch("book_builder.pdf_builder.draw_copyright_page"),
+        patch("book_builder.pdf_builder.draw_story_page") as mock_draw_story,
+    ):
+        result = build_interior(
+            book_dir,
+            tmp_path / "fonts",
+            output_path,
+        )
+
+    assert result == output_path
+
+    expected_paths = [
+        book_dir / directory / f"Image{page_number:02d}.{illustration_format.lower()}"
+        for page_number in range(1, 4)
+    ]
+
+    actual_paths = [story_call.args[4] for story_call in mock_draw_story.call_args_list]
+
+    assert actual_paths == expected_paths
+
+    assert mock_draw_title.call_args.args[3] == (
+        book_dir / "frontmatter" / "TitleIllustration.png"
+    )
+
+    canvas = mock_canvas.return_value
+
+    assert canvas.showPage.call_count == 8
+    canvas.save.assert_called_once_with()
+
+
 def test_build_interior_missing_copyright(
     book_dir,
     tmp_path,
@@ -1450,3 +1513,67 @@ def test_build_interior_without_image_diagnostic_callback(
     reader = PdfReader(output_path)
 
     assert len(reader.pages) == 10
+
+
+@pytest.mark.real_validation
+def test_generate_interior_with_custom_illustration_directory(
+    valid_interior,
+    builtin_pdf_fonts,
+):
+    book_dir, fonts_dir = valid_interior
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text += "\nIllustration Directory: artwork/story\nIllustration Format: PNG\n"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    original_dir = book_dir / "illustrations"
+    custom_dir = book_dir / "artwork" / "story"
+
+    custom_dir.parent.mkdir(parents=True)
+
+    original_dir.rename(custom_dir)
+
+    assert not original_dir.exists()
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    diagnostics: list[ImageDiagnostic] = []
+
+    result = build_interior(
+        book_dir,
+        fonts_dir,
+        output_path,
+        on_image_placed=diagnostics.append,
+    )
+
+    assert result == output_path
+    assert output_path.is_file()
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 8
+
+    assert len(diagnostics) == 4
+
+    assert diagnostics[0].path == (book_dir / "frontmatter" / "TitleIllustration.png")
+
+    for page_number in range(1, 4):
+        expected_path = custom_dir / f"Image{page_number:02d}.png"
+
+        diagnostic = diagnostics[page_number]
+
+        assert diagnostic.path == expected_path
+        assert diagnostic.page_number == page_number * 2 + 1
+
+        page = reader.pages[page_number * 2]
+
+        assert len(page.images) == 1
+
+        assert page.images[0].image.size == (
+            200 + page_number * 10,
+            300,
+        )

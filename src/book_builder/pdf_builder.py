@@ -5,6 +5,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 from book_builder.book import load_book
 from book_builder.geometry import PageGeometry
+from book_builder.illustration_paths import get_story_illustration_path
 from book_builder.image_processing import (
     ImageDiagnostic,
     ImagePlacement,
@@ -190,8 +191,10 @@ def build_interior(
 
     # Illustrated story pages
     for story_page in book.manuscript.pages:
-        illustration_path = (
-            book_dir / "illustrations" / f"Image{story_page.page_number:02d}.png"
+        illustration_path = get_story_illustration_path(
+            book_dir=book_dir,
+            metadata=metadata,
+            page_number=story_page.page_number,
         )
 
         placement = draw_story_page(
