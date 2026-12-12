@@ -2,9 +2,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import reportlab
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
+from pypdf.errors import PdfReadError
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    NumberObject,
+)
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from book_builder.manuscript import load_manuscript
@@ -12,9 +23,12 @@ from book_builder.metadata import load_metadata
 from book_builder.models import Book, SupportingContent
 from book_builder.pdf_validation import (
     get_expected_blank_pages,
+    get_used_font_names,
+    is_font_embedded,
     is_pdf_page_blank,
     validate_generated_pdf,
     validate_pdf_blank_pages,
+    validate_pdf_fonts,
     validate_pdf_metadata,
     validate_pdf_page_count,
     validate_pdf_page_dimensions,
@@ -43,7 +57,19 @@ def book():
 
 
 @pytest.fixture
-def create_pdf(tmp_path):
+def embedded_font():
+    """Register a TrueType font supplied with ReportLab."""
+    font_path = Path(reportlab.__file__).parent / "fonts" / "Vera.ttf"
+
+    font_name = "BookBuilderTestFont"
+
+    pdfmetrics.registerFont(TTFont(font_name, str(font_path)))
+
+    return font_name
+
+
+@pytest.fixture
+def create_pdf(tmp_path, embedded_font):
     """Create a real PDF with configurable pages and metadata."""
 
     def create(
@@ -54,11 +80,15 @@ def create_pdf(tmp_path):
         title="The Enchanted Forest",
         author="Example Author",
         blank_pages=None,
+        font_name=None,
     ):
         path = tmp_path / "interior.pdf"
 
         if blank_pages is None:
             blank_pages = set(range(4, page_count + 1, 2))
+
+        if font_name is None:
+            font_name = embedded_font
 
         canvas = Canvas(
             str(path),
@@ -75,6 +105,8 @@ def create_pdf(tmp_path):
             page_number = index + 1
 
             if page_number not in blank_pages:
+                canvas.setFont(font_name, 12)
+
                 canvas.drawString(
                     36,
                     36,
@@ -84,6 +116,29 @@ def create_pdf(tmp_path):
             canvas.showPage()
 
         canvas.save()
+
+        return path
+
+    return create
+
+
+@pytest.fixture
+def create_content_stream_pdf(tmp_path):
+    """Create a PDF containing a supplied content stream."""
+
+    def create(content):
+        path = tmp_path / "content_stream.pdf"
+
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=612, height=792)
+
+        stream = DecodedStreamObject()
+        stream.set_data(content)
+
+        page[NameObject("/Contents")] = stream
+
+        with path.open("wb") as pdf_file:
+            writer.write(pdf_file)
 
         return path
 
@@ -807,3 +862,526 @@ def test_validate_generated_pdf_double_sided(book, create_pdf):
 
     assert result.is_valid
     assert result.issues == []
+
+
+def test_get_used_font_names_without_content(tmp_path):
+    path = tmp_path / "blank.pdf"
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+
+    with path.open("wb") as pdf_file:
+        writer.write(pdf_file)
+
+    reader = PdfReader(path)
+
+    assert get_used_font_names(reader.pages[0]) == set()
+
+
+def test_get_used_font_names_blank_reportlab_page(create_pdf):
+    reader = PdfReader(create_pdf())
+    page = reader.pages[3]
+
+    resources = page["/Resources"]
+    fonts = resources["/Font"]
+
+    assert len(fonts) > 0
+    assert get_used_font_names(page) == set()
+
+
+def test_get_used_font_names_with_embedded_font(create_pdf):
+    reader = PdfReader(create_pdf())
+    page = reader.pages[0]
+
+    used_fonts = get_used_font_names(page)
+
+    assert len(used_fonts) == 1
+
+    fonts = page["/Resources"]["/Font"]
+    font_name = next(iter(used_fonts))
+    font = fonts[font_name]
+
+    assert font["/Subtype"] == "/TrueType"
+    assert is_font_embedded(font)
+
+
+def test_get_used_font_names_ignores_unused_helvetica(create_pdf):
+    reader = PdfReader(create_pdf())
+    page = reader.pages[0]
+
+    fonts = page["/Resources"]["/Font"]
+
+    helvetica_names = {
+        str(name)
+        for name, font in fonts.items()
+        if font.get_object().get("/BaseFont") == "/Helvetica"
+    }
+
+    assert helvetica_names
+
+    used_fonts = get_used_font_names(page)
+
+    assert used_fonts.isdisjoint(helvetica_names)
+
+
+def test_get_used_font_names_with_helvetica(create_pdf):
+    reader = PdfReader(create_pdf(font_name="Helvetica"))
+
+    page = reader.pages[0]
+    used_fonts = get_used_font_names(page)
+
+    assert len(used_fonts) == 1
+
+    fonts = page["/Resources"]["/Font"]
+    font_name = next(iter(used_fonts))
+
+    assert fonts[font_name]["/BaseFont"] == "/Helvetica"
+
+
+def test_get_used_font_names_with_multiple_fonts(tmp_path):
+    path = tmp_path / "multiple_fonts.pdf"
+
+    canvas = Canvas(str(path), pagesize=(612, 792))
+
+    canvas.setFont("Helvetica", 12)
+    canvas.drawString(36, 700, "First font")
+
+    canvas.setFont("Courier", 12)
+    canvas.drawString(36, 650, "Second font")
+
+    canvas.setFont("Helvetica", 12)
+    canvas.drawString(36, 600, "First font again")
+
+    canvas.showPage()
+    canvas.save()
+
+    reader = PdfReader(path)
+    page = reader.pages[0]
+
+    fonts = page["/Resources"]["/Font"]
+
+    used_base_fonts = {
+        str(fonts[name]["/BaseFont"]) for name in get_used_font_names(page)
+    }
+
+    assert used_base_fonts == {
+        "/Helvetica",
+        "/Courier",
+    }
+
+
+def test_get_used_font_names_restores_graphics_state(tmp_path):
+    path = tmp_path / "graphics_state.pdf"
+
+    canvas = Canvas(str(path), pagesize=(612, 792))
+
+    canvas.setFont("Helvetica", 12)
+
+    canvas.saveState()
+    canvas.setFont("Courier", 12)
+    canvas.restoreState()
+
+    canvas.drawString(36, 700, "Restored font")
+
+    canvas.showPage()
+    canvas.save()
+
+    reader = PdfReader(path)
+    page = reader.pages[0]
+
+    fonts = page["/Resources"]["/Font"]
+
+    used_base_fonts = {
+        str(fonts[name]["/BaseFont"]) for name in get_used_font_names(page)
+    }
+
+    assert used_base_fonts == {"/Helvetica"}
+
+
+@pytest.mark.parametrize(
+    "text_operation",
+    [
+        b"(Example) Tj",
+        b"[(Example) 20 (text)] TJ",
+        b"(Example) '",
+        b'0 0 (Example) "',
+    ],
+)
+def test_get_used_font_names_text_showing_operators(
+    create_content_stream_pdf,
+    text_operation,
+):
+    path = create_content_stream_pdf(b"BT /F1 12 Tf " + text_operation + b" ET")
+
+    reader = PdfReader(path)
+
+    assert get_used_font_names(reader.pages[0]) == {"/F1"}
+
+
+def test_get_used_font_names_restores_previous_font(
+    create_content_stream_pdf,
+):
+    path = create_content_stream_pdf(
+        b"BT /F1 12 Tf ET q BT /F2 12 Tf ET Q BT (Example) Tj ET"
+    )
+
+    reader = PdfReader(path)
+
+    assert get_used_font_names(reader.pages[0]) == {"/F1"}
+
+
+def test_get_used_font_names_unmatched_restore(
+    create_content_stream_pdf,
+):
+    path = create_content_stream_pdf(b"Q BT /F1 12 Tf (Example) Tj ET")
+
+    reader = PdfReader(path)
+
+    assert get_used_font_names(reader.pages[0]) == {"/F1"}
+
+
+def test_get_used_font_names_without_selected_font(
+    create_content_stream_pdf,
+):
+    path = create_content_stream_pdf(b"BT (Example) Tj ET")
+
+    reader = PdfReader(path)
+
+    with pytest.raises(
+        PdfReadError,
+        match="Text-showing operation has no selected font",
+    ):
+        get_used_font_names(reader.pages[0])
+
+
+def test_is_font_embedded_with_truetype_font(create_pdf):
+    reader = PdfReader(create_pdf())
+    page = reader.pages[0]
+
+    font_name = next(iter(get_used_font_names(page)))
+    font = page["/Resources"]["/Font"][font_name]
+
+    assert is_font_embedded(font) is True
+
+
+def test_is_font_embedded_with_helvetica(create_pdf):
+    reader = PdfReader(create_pdf(font_name="Helvetica"))
+
+    page = reader.pages[0]
+    font_name = next(iter(get_used_font_names(page)))
+    font = page["/Resources"]["/Font"][font_name]
+
+    assert is_font_embedded(font) is False
+
+
+@pytest.mark.parametrize(
+    "font_file_key",
+    [
+        "/FontFile",
+        "/FontFile2",
+        "/FontFile3",
+    ],
+)
+def test_is_font_embedded_supported_font_file_keys(font_file_key):
+    stream = DecodedStreamObject()
+    stream.set_data(b"Example font program data")
+
+    descriptor = DictionaryObject(
+        {
+            NameObject(font_file_key): stream,
+        }
+    )
+
+    font = DictionaryObject(
+        {
+            NameObject("/FontDescriptor"): descriptor,
+        }
+    )
+
+    assert is_font_embedded(font) is True
+
+
+def test_is_font_embedded_without_font_descriptor():
+    font = DictionaryObject()
+
+    assert is_font_embedded(font) is False
+
+
+def test_is_font_embedded_without_font_program():
+    font = DictionaryObject(
+        {
+            NameObject("/FontDescriptor"): DictionaryObject(),
+        }
+    )
+
+    assert is_font_embedded(font) is False
+
+
+def test_is_font_embedded_with_empty_font_stream():
+    stream = DecodedStreamObject()
+    stream.set_data(b"")
+
+    font = DictionaryObject(
+        {
+            NameObject("/FontDescriptor"): DictionaryObject(
+                {
+                    NameObject("/FontFile2"): stream,
+                }
+            ),
+        }
+    )
+
+    assert is_font_embedded(font) is False
+
+
+def test_is_font_embedded_with_invalid_font_program():
+    font = DictionaryObject(
+        {
+            NameObject("/FontDescriptor"): DictionaryObject(
+                {
+                    NameObject("/FontFile2"): NumberObject(123),
+                }
+            ),
+        }
+    )
+
+    assert is_font_embedded(font) is False
+
+
+@pytest.mark.parametrize(
+    ("embedded_descendants", "expected"),
+    [
+        ([True], True),
+        ([False], False),
+        ([True, True], True),
+        ([True, False], False),
+        ([], False),
+    ],
+)
+def test_is_font_embedded_composite_font(
+    embedded_descendants,
+    expected,
+):
+    descendants = ArrayObject()
+
+    for embedded in embedded_descendants:
+        descriptor = DictionaryObject()
+
+        if embedded:
+            stream = DecodedStreamObject()
+            stream.set_data(b"Example font program data")
+
+            descriptor[NameObject("/FontFile2")] = stream
+
+        descendant = DictionaryObject(
+            {
+                NameObject("/Subtype"): NameObject("/CIDFontType2"),
+                NameObject("/FontDescriptor"): descriptor,
+            }
+        )
+
+        descendants.append(descendant)
+
+    font = DictionaryObject(
+        {
+            NameObject("/Subtype"): NameObject("/Type0"),
+            NameObject("/DescendantFonts"): descendants,
+        }
+    )
+
+    assert is_font_embedded(font) is expected
+
+
+def test_is_font_embedded_composite_without_descendants():
+    font = DictionaryObject(
+        {
+            NameObject("/Subtype"): NameObject("/Type0"),
+        }
+    )
+
+    assert is_font_embedded(font) is False
+
+
+def test_validate_pdf_fonts_with_embedded_fonts(create_pdf):
+    reader = PdfReader(create_pdf())
+    result = ValidationResult()
+
+    validate_pdf_fonts(reader, result)
+
+    assert result.is_valid
+    assert result.issues == []
+
+
+def test_validate_pdf_fonts_with_unembedded_fonts(create_pdf):
+    reader = PdfReader(create_pdf(font_name="Helvetica"))
+
+    result = ValidationResult()
+
+    validate_pdf_fonts(reader, result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 5
+    assert result.warnings == []
+
+    assert [issue.message for issue in result.errors] == [
+        f"Font /Helvetica used on PDF page {page_number} is not embedded."
+        for page_number in (1, 2, 3, 5, 7)
+    ]
+
+
+def test_validate_pdf_fonts_without_text(create_pdf):
+    reader = PdfReader(create_pdf(blank_pages=set(range(1, 9))))
+
+    result = ValidationResult()
+
+    validate_pdf_fonts(reader, result)
+
+    assert result.is_valid
+    assert result.issues == []
+
+
+def test_validate_pdf_fonts_with_undefined_resource(
+    create_content_stream_pdf,
+):
+    path = create_content_stream_pdf(b"BT /MissingFont 12 Tf (Example) Tj ET")
+
+    reader = PdfReader(path)
+    result = ValidationResult()
+
+    validate_pdf_fonts(reader, result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        "PDF page 1 uses an undefined font resource: /MissingFont."
+    )
+
+
+def test_validate_pdf_fonts_reports_each_font_once(tmp_path):
+    path = tmp_path / "repeated_font.pdf"
+
+    canvas = Canvas(str(path), pagesize=(612, 792))
+
+    canvas.setFont("Helvetica", 12)
+    canvas.drawString(36, 700, "First line")
+    canvas.drawString(36, 650, "Second line")
+    canvas.drawString(36, 600, "Third line")
+
+    canvas.showPage()
+    canvas.save()
+
+    reader = PdfReader(path)
+    result = ValidationResult()
+
+    validate_pdf_fonts(reader, result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+
+    assert result.errors[0].message == (
+        "Font /Helvetica used on PDF page 1 is not embedded."
+    )
+
+
+def test_validate_pdf_fonts_with_mixed_fonts(
+    tmp_path,
+    embedded_font,
+):
+    path = tmp_path / "mixed_fonts.pdf"
+
+    canvas = Canvas(str(path), pagesize=(612, 792))
+
+    canvas.setFont(embedded_font, 12)
+    canvas.drawString(36, 700, "Embedded font")
+
+    canvas.setFont("Helvetica", 12)
+    canvas.drawString(36, 650, "Unembedded font")
+
+    canvas.showPage()
+    canvas.save()
+
+    reader = PdfReader(path)
+    result = ValidationResult()
+
+    validate_pdf_fonts(reader, result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        "Font /Helvetica used on PDF page 1 is not embedded."
+    )
+
+
+def test_validate_pdf_fonts_without_base_font_name(
+    create_content_stream_pdf,
+):
+    path = create_content_stream_pdf(b"BT /F1 12 Tf (Example) Tj ET")
+
+    reader = PdfReader(path)
+    page = reader.pages[0]
+
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject(
+                {
+                    NameObject("/F1"): DictionaryObject(),
+                }
+            ),
+        }
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_fonts(reader, result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+
+    assert result.errors[0].message == ("Font /F1 used on PDF page 1 is not embedded.")
+
+
+def test_validate_generated_pdf_with_unembedded_fonts(
+    book,
+    create_pdf,
+):
+    path = create_pdf(font_name="Helvetica")
+
+    result = validate_generated_pdf(path, book)
+
+    assert not result.is_valid
+    assert len(result.errors) == 5
+    assert result.warnings == []
+
+    assert [issue.message for issue in result.errors] == [
+        f"Font /Helvetica used on PDF page {page_number} is not embedded."
+        for page_number in (1, 2, 3, 5, 7)
+    ]
+
+
+def test_validate_generated_pdf_with_font_and_blank_page_errors(
+    book,
+    create_pdf,
+):
+    path = create_pdf(
+        font_name="Helvetica",
+        blank_pages={4, 8},
+    )
+
+    result = validate_generated_pdf(path, book)
+
+    assert not result.is_valid
+    assert len(result.errors) == 7
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        "PDF page 6 must be blank for single-sided illustration printing."
+    )
+
+    assert [issue.message for issue in result.errors[1:]] == [
+        f"Font /Helvetica used on PDF page {page_number} is not embedded."
+        for page_number in (1, 2, 3, 5, 6, 7)
+    ]

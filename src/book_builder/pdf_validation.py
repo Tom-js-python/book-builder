@@ -3,6 +3,7 @@ from pathlib import Path
 
 from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
+from pypdf.generic import DictionaryObject, StreamObject
 
 from book_builder.geometry import PageGeometry
 from book_builder.models import Book
@@ -12,13 +13,18 @@ from book_builder.validation import (
 )
 
 PAGE_DIMENSION_TOLERANCE = 0.01
-PDF_PAINTING_OPERATORS = frozenset(
+
+PDF_TEXT_SHOWING_OPERATORS = frozenset(
     {
-        # Text-showing operators.
         b"Tj",
         b"TJ",
         b"'",
         b'"',
+    }
+)
+
+PDF_PAINTING_OPERATORS = PDF_TEXT_SHOWING_OPERATORS | frozenset(
+    {
         # Path-painting operators.
         b"S",
         b"s",
@@ -34,6 +40,12 @@ PDF_PAINTING_OPERATORS = frozenset(
         b"INLINE IMAGE",
         b"sh",
     }
+)
+
+PDF_EMBEDDED_FONT_KEYS = (
+    "/FontFile",
+    "/FontFile2",
+    "/FontFile3",
 )
 
 
@@ -164,6 +176,107 @@ def validate_pdf_blank_pages(
             )
 
 
+def get_used_font_names(page: PageObject) -> set[str]:
+    """Return font resource names used by page-level text operations."""
+    contents = page.get_contents()
+
+    if contents is None:
+        return set()
+
+    used_fonts: set[str] = set()
+    current_font: str | None = None
+    font_stack: list[str | None] = []
+
+    for operands, operator in contents.operations:
+        if operator == b"Tf":
+            current_font = str(operands[0])
+
+        elif operator == b"q":
+            font_stack.append(current_font)
+
+        elif operator == b"Q":
+            if font_stack:
+                current_font = font_stack.pop()
+
+        elif operator in PDF_TEXT_SHOWING_OPERATORS:
+            if current_font is None:
+                raise PdfReadError("Text-showing operation has no selected font.")
+
+            used_fonts.add(current_font)
+
+    return used_fonts
+
+
+def is_font_embedded(font: DictionaryObject) -> bool:
+    """Determine whether a font contains embedded font program data."""
+    if font.get("/Subtype") == "/Type0":
+        descendants = font.get("/DescendantFonts")
+
+        if descendants is None:
+            return False
+
+        descendants = descendants.get_object()
+
+        return bool(descendants) and all(
+            is_font_embedded(descendant.get_object()) for descendant in descendants
+        )
+
+    descriptor = font.get("/FontDescriptor")
+
+    if descriptor is None:
+        return False
+
+    descriptor = descriptor.get_object()
+
+    for key in PDF_EMBEDDED_FONT_KEYS:
+        font_file = descriptor.get(key)
+
+        if font_file is None:
+            continue
+
+        font_file = font_file.get_object()
+
+        if isinstance(font_file, StreamObject) and font_file.get_data():
+            return True
+
+    return False
+
+
+def validate_pdf_fonts(
+    reader: PdfReader,
+    result: ValidationResult,
+) -> None:
+    """Validate that fonts used by page-level text are embedded."""
+    for page_number, page in enumerate(reader.pages, start=1):
+        used_fonts = get_used_font_names(page)
+
+        if not used_fonts:
+            continue
+
+        resources = page.get("/Resources", DictionaryObject()).get_object()
+
+        fonts = resources.get("/Font", DictionaryObject()).get_object()
+
+        for font_name in sorted(used_fonts):
+            font = fonts.get(font_name)
+
+            if font is None:
+                result.add_error(
+                    f"PDF page {page_number} uses an undefined "
+                    f"font resource: {font_name}."
+                )
+                continue
+
+            font = font.get_object()
+
+            if not is_font_embedded(font):
+                base_font = font.get("/BaseFont", font_name)
+
+                result.add_error(
+                    f"Font {base_font} used on PDF page {page_number} is not embedded."
+                )
+
+
 def validate_generated_pdf(
     pdf_path: Path,
     book: Book,
@@ -187,6 +300,7 @@ def validate_generated_pdf(
             validate_pdf_page_dimensions(reader, book, result)
             validate_pdf_metadata(reader, book, result)
             validate_pdf_blank_pages(reader, book, result)
+            validate_pdf_fonts(reader, result)
 
     except (OSError, PdfReadError) as exc:
         result.add_error(f"Unable to read generated PDF: {exc}")
