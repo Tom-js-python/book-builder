@@ -1,14 +1,40 @@
 from math import isclose
 from pathlib import Path
 
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 from book_builder.geometry import PageGeometry
 from book_builder.models import Book
-from book_builder.validation import ValidationResult
+from book_builder.validation import (
+    ValidationResult,
+    calculate_expected_page_count,
+)
 
 PAGE_DIMENSION_TOLERANCE = 0.01
+PDF_PAINTING_OPERATORS = frozenset(
+    {
+        # Text-showing operators.
+        b"Tj",
+        b"TJ",
+        b"'",
+        b'"',
+        # Path-painting operators.
+        b"S",
+        b"s",
+        b"f",
+        b"F",
+        b"f*",
+        b"B",
+        b"B*",
+        b"b",
+        b"b*",
+        # External objects, inline images and shading.
+        b"Do",
+        b"INLINE IMAGE",
+        b"sh",
+    }
+)
 
 
 def validate_pdf_page_count(
@@ -89,6 +115,55 @@ def validate_pdf_metadata(
         )
 
 
+def get_expected_blank_pages(book: Book) -> list[int]:
+    """Return the physical page numbers of required blank reverse pages."""
+    expected_page_count = calculate_expected_page_count(book)
+
+    printing = book.metadata.illustration_printing.strip().lower()
+
+    if printing == "double-sided":
+        return []
+
+    return list(range(4, expected_page_count + 1, 2))
+
+
+def is_pdf_page_blank(page: PageObject) -> bool:
+    """Determine whether a PDF page contains any painting operations."""
+    if page.annotations:
+        return False
+
+    contents = page.get_contents()
+
+    if contents is None:
+        return True
+
+    return not any(
+        operator in PDF_PAINTING_OPERATORS for _, operator in contents.operations
+    )
+
+
+def validate_pdf_blank_pages(
+    reader: PdfReader,
+    book: Book,
+    result: ValidationResult,
+) -> None:
+    """Validate that all required blank reverse pages are blank."""
+    expected_blank_pages = get_expected_blank_pages(book)
+    actual_page_count = len(reader.pages)
+
+    for page_number in expected_blank_pages:
+        if page_number > actual_page_count:
+            continue
+
+        page = reader.pages[page_number - 1]
+
+        if not is_pdf_page_blank(page):
+            result.add_error(
+                f"PDF page {page_number} must be blank "
+                "for single-sided illustration printing."
+            )
+
+
 def validate_generated_pdf(
     pdf_path: Path,
     book: Book,
@@ -111,6 +186,7 @@ def validate_generated_pdf(
             validate_pdf_page_count(reader, book, result)
             validate_pdf_page_dimensions(reader, book, result)
             validate_pdf_metadata(reader, book, result)
+            validate_pdf_blank_pages(reader, book, result)
 
     except (OSError, PdfReadError) as exc:
         result.add_error(f"Unable to read generated PDF: {exc}")
