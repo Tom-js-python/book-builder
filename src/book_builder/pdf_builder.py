@@ -3,13 +3,13 @@ from pathlib import Path
 
 from reportlab.pdfgen.canvas import Canvas
 
+from book_builder.artwork_diagnostics import create_artwork_diagnostic
 from book_builder.book import load_book
 from book_builder.geometry import PageGeometry
 from book_builder.illustration_paths import get_story_illustration_path
 from book_builder.image_processing import (
-    ImageDiagnostic,
+    ArtworkDiagnostic,
     ImagePlacement,
-    create_image_diagnostic,
 )
 from book_builder.page_layouts import (
     draw_activity_page,
@@ -78,7 +78,7 @@ def build_interior(
     output_path: Path,
     *,
     on_page_complete: Callable[[int], None] | None = None,
-    on_image_placed: Callable[[ImageDiagnostic], None] | None = None,
+    on_image_placed: Callable[[ArtworkDiagnostic], None] | None = None,
 ) -> Path:
     """Generate the book's interior PDF."""
     book = load_book(book_dir)
@@ -159,7 +159,7 @@ def build_interior(
         if path is None or placement is None:
             return
 
-        diagnostic = create_image_diagnostic(
+        diagnostic = create_artwork_diagnostic(
             path=path,
             page_number=completed_pages + 1,
             placement=placement,

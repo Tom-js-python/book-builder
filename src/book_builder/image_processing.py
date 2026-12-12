@@ -65,15 +65,12 @@ class ImageResolution:
 
 
 @dataclass(frozen=True)
-class ImageDiagnostic:
-    """Diagnostic information about an image placed in a book."""
+class ArtworkDiagnostic:
+    """Common diagnostic information about artwork placed in a book."""
 
     path: Path
     page_number: int
-    pixel_width: int
-    pixel_height: int
     placement: ImagePlacement
-    resolution: ImageResolution
 
     @property
     def printed_width(self) -> float:
@@ -84,6 +81,22 @@ class ImageDiagnostic:
     def printed_height(self) -> float:
         """Return the printed height in inches."""
         return self.placement.height / 72
+
+
+@dataclass(frozen=True)
+class ImageDiagnostic(ArtworkDiagnostic):
+    """Diagnostic information about a raster image."""
+
+    pixel_width: int
+    pixel_height: int
+    resolution: ImageResolution
+
+
+@dataclass(frozen=True)
+class SvgDiagnostic(ArtworkDiagnostic):
+    """Diagnostic information about an SVG illustration."""
+
+    contains_image_elements: bool
 
 
 def get_image_dimensions(path: Path) -> tuple[int, int]:

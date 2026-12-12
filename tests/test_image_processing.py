@@ -2,9 +2,11 @@ import pytest
 from PIL import Image, UnidentifiedImageError
 
 from book_builder.image_processing import (
+    ArtworkDiagnostic,
     ImageDiagnostic,
     ImagePlacement,
     ImageResolution,
+    SvgDiagnostic,
     calculate_effective_resolution,
     calculate_image_placement,
     create_image_diagnostic,
@@ -564,6 +566,8 @@ def test_image_diagnostic(tmp_path):
     assert diagnostic.printed_width == pytest.approx(5)
     assert diagnostic.printed_height == pytest.approx(6)
 
+    assert isinstance(diagnostic, ArtworkDiagnostic)
+
 
 def test_image_diagnostic_fractional_printed_dimensions(tmp_path):
     diagnostic = ImageDiagnostic(
@@ -723,3 +727,56 @@ def test_create_image_diagnostic_invalid_placement(tmp_path):
             page_number=1,
             placement=placement,
         )
+
+
+def test_artwork_diagnostic(tmp_path):
+    path = tmp_path / "artwork.svg"
+
+    placement = ImagePlacement(
+        x=36,
+        y=72,
+        width=360,
+        height=432,
+    )
+
+    diagnostic = ArtworkDiagnostic(
+        path=path,
+        page_number=3,
+        placement=placement,
+    )
+
+    assert diagnostic.path == path
+    assert diagnostic.page_number == 3
+    assert diagnostic.placement == placement
+
+    assert diagnostic.printed_width == pytest.approx(5)
+    assert diagnostic.printed_height == pytest.approx(6)
+
+
+def test_svg_diagnostic(tmp_path):
+    path = tmp_path / "illustration.svg"
+
+    placement = ImagePlacement(
+        x=36,
+        y=72,
+        width=378,
+        height=414,
+    )
+
+    diagnostic = SvgDiagnostic(
+        path=path,
+        page_number=5,
+        placement=placement,
+        contains_image_elements=False,
+    )
+
+    assert isinstance(diagnostic, ArtworkDiagnostic)
+
+    assert diagnostic.path == path
+    assert diagnostic.page_number == 5
+    assert diagnostic.placement == placement
+
+    assert diagnostic.contains_image_elements is False
+
+    assert diagnostic.printed_width == pytest.approx(5.25)
+    assert diagnostic.printed_height == pytest.approx(5.75)

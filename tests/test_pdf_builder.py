@@ -7,7 +7,11 @@ from pypdf import PdfReader
 from reportlab.lib.styles import ParagraphStyle
 
 from book_builder.geometry import PageGeometry
-from book_builder.image_processing import ImageDiagnostic
+from book_builder.image_processing import (
+    ArtworkDiagnostic,
+    ImageDiagnostic,
+    SvgDiagnostic,
+)
 from book_builder.pdf_builder import (
     build_interior,
     build_title_page,
@@ -139,6 +143,55 @@ def book_with_meet_the_cats(book_with_copyright):
     text += "\nPhoto Brightness: 1.2\nPhoto Contrast: 0.95\n"
 
     metadata_path.write_text(text, encoding="utf-8")
+
+    return book_dir
+
+
+@pytest.fixture
+def book_with_svg_illustrations(book_with_meet_the_cats):
+    book_dir = book_with_meet_the_cats
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    text = text.replace(
+        "Title Illustration: TitleIllustration.png",
+        "Title Illustration: TitleIllustration.svg",
+    )
+
+    text = text.replace(
+        "Total Page Count: 46",
+        "Total Page Count: 10",
+    )
+
+    text += "\nIllustration Directory: illustrations_vector\nIllustration Format: SVG\n"
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    svg_content = """
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="200pt"
+     height="300pt"
+     viewBox="0 0 200 300">
+    <rect x="10" y="10" width="180" height="280"
+          fill="none" stroke="black" stroke-width="2"/>
+    <circle cx="100" cy="150" r="50"
+            fill="none" stroke="black" stroke-width="2"/>
+</svg>
+""".strip()
+
+    title_path = book_dir / "frontmatter" / "TitleIllustration.svg"
+
+    title_path.write_text(svg_content, encoding="utf-8")
+
+    illustrations_dir = book_dir / "illustrations_vector"
+    illustrations_dir.mkdir()
+
+    for page_number in range(1, 4):
+        path = illustrations_dir / f"Image{page_number:02d}.svg"
+
+        path.write_text(svg_content, encoding="utf-8")
 
     return book_dir
 
@@ -1347,7 +1400,7 @@ def test_build_interior_image_diagnostics(
 
     output_path = book_dir / "output" / "interior.pdf"
 
-    diagnostics: list[ImageDiagnostic] = []
+    diagnostics: list[ArtworkDiagnostic] = []
     completed_pages: list[int] = []
 
     build_interior(
@@ -1385,11 +1438,15 @@ def test_build_interior_image_diagnostics(
         (600, 300),
     ]
 
-    assert [
-        (diagnostic.pixel_width, diagnostic.pixel_height) for diagnostic in diagnostics
-    ] == expected_dimensions
+    for diagnostic, dimensions in zip(
+        diagnostics,
+        expected_dimensions,
+        strict=True,
+    ):
+        assert isinstance(diagnostic, ImageDiagnostic)
 
-    for diagnostic in diagnostics:
+        assert (diagnostic.pixel_width, diagnostic.pixel_height) == dimensions
+
         page = reader.pages[diagnostic.page_number - 1]
 
         assert len(page.images) == 1
@@ -1465,7 +1522,7 @@ def test_build_interior_diagnostics_without_optional_images(
 
     output_path = book_dir / "output" / "interior.pdf"
 
-    diagnostics: list[ImageDiagnostic] = []
+    diagnostics: list[ArtworkDiagnostic] = []
 
     build_interior(
         book_dir,
@@ -1497,7 +1554,7 @@ def test_build_interior_without_image_diagnostic_callback(
     output_path = book_dir / "output" / "interior.pdf"
 
     with patch(
-        "book_builder.pdf_builder.create_image_diagnostic"
+        "book_builder.pdf_builder.create_artwork_diagnostic"
     ) as mock_create_diagnostic:
         result = build_interior(
             book_dir,
@@ -1541,7 +1598,7 @@ def test_generate_interior_with_custom_illustration_directory(
 
     output_path = book_dir / "output" / "interior.pdf"
 
-    diagnostics: list[ImageDiagnostic] = []
+    diagnostics: list[ArtworkDiagnostic] = []
 
     result = build_interior(
         book_dir,
@@ -1577,3 +1634,133 @@ def test_generate_interior_with_custom_illustration_directory(
             200 + page_number * 10,
             300,
         )
+
+
+@pytest.mark.parametrize(
+    ("single_sided", "expected_pages", "total_pages"),
+    [
+        (True, [1, 3, 5, 7, 9], 10),
+        (False, [1, 3, 4, 5, 6], 6),
+    ],
+)
+@pytest.mark.real_validation
+def test_build_interior_with_svg_diagnostics(
+    book_with_svg_illustrations,
+    tmp_path,
+    builtin_pdf_fonts,
+    single_sided,
+    expected_pages,
+    total_pages,
+):
+    book_dir = book_with_svg_illustrations
+
+    metadata_path = book_dir / "metadata" / "metadata.txt"
+
+    text = metadata_path.read_text(encoding="utf-8")
+
+    if not single_sided:
+        text = text.replace(
+            "Illustration Printing: Single-Sided",
+            "Illustration Printing: Double-Sided",
+        )
+
+        text = text.replace(
+            "Total Page Count: 10",
+            "Total Page Count: 6",
+        )
+
+    metadata_path.write_text(text, encoding="utf-8")
+
+    fonts_dir = tmp_path / "fonts"
+    family_dir = fonts_dir / "Nunito"
+    family_dir.mkdir(parents=True)
+
+    for variant in FONT_VARIANTS:
+        (family_dir / f"Nunito-{variant}.ttf").touch()
+
+    output_path = book_dir / "output" / "vector_interior.pdf"
+
+    diagnostics: list[ArtworkDiagnostic] = []
+    completed_pages: list[int] = []
+
+    result = build_interior(
+        book_dir,
+        fonts_dir,
+        output_path,
+        on_page_complete=completed_pages.append,
+        on_image_placed=diagnostics.append,
+    )
+
+    assert result == output_path
+    assert output_path.is_file()
+
+    assert completed_pages == list(range(1, total_pages + 1))
+
+    assert [diagnostic.page_number for diagnostic in diagnostics] == expected_pages
+
+    expected_paths = [
+        book_dir / "frontmatter" / "TitleIllustration.svg",
+        book_dir / "illustrations_vector" / "Image01.svg",
+        book_dir / "illustrations_vector" / "Image02.svg",
+        book_dir / "illustrations_vector" / "Image03.svg",
+        book_dir / "backmatter" / "MeetTheCats.png",
+    ]
+
+    assert [diagnostic.path for diagnostic in diagnostics] == expected_paths
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == total_pages
+
+    for diagnostic in diagnostics[:-1]:
+        assert isinstance(diagnostic, SvgDiagnostic)
+
+        assert diagnostic.contains_image_elements is False
+
+        assert diagnostic.printed_width > 0
+        assert diagnostic.printed_height > 0
+
+        page = reader.pages[diagnostic.page_number - 1]
+
+        assert len(page.images) == 0
+
+        content = page.get_contents()
+
+        assert content is not None
+
+        operators = [operator for _, operator in content.operations]
+
+        assert b"c" in operators
+        assert b"S" in operators
+
+    photo_diagnostic = diagnostics[-1]
+
+    assert isinstance(photo_diagnostic, ImageDiagnostic)
+
+    assert photo_diagnostic.pixel_width == 600
+    assert photo_diagnostic.pixel_height == 300
+
+    assert photo_diagnostic.resolution.minimum_ppi > 0
+
+    photo_page = reader.pages[photo_diagnostic.page_number - 1]
+
+    assert len(photo_page.images) == 1
+
+    assert photo_page.images[0].image.size == (600, 300)
+
+    assert photo_page.images[0].image.mode == "L"
+
+    actual_raster_pages = [
+        page_number
+        for page_number, page in enumerate(reader.pages, start=1)
+        if len(page.images) > 0
+    ]
+
+    assert actual_raster_pages == [expected_pages[-1]]
+
+    if single_sided:
+        for page_number in [4, 6, 8, 10]:
+            page = reader.pages[page_number - 1]
+
+            assert not page.extract_text().strip()
+            assert len(page.images) == 0
