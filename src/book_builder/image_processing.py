@@ -15,8 +15,8 @@ class ImagePlacement:
 
 
 def fit_image(
-    image_width: int,
-    image_height: int,
+    image_width: float,
+    image_height: float,
     box_x: float,
     box_y: float,
     box_width: float,

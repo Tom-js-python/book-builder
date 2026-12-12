@@ -9,9 +9,9 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph
 
 from book_builder.geometry import PageGeometry
+from book_builder.illustration_rendering import draw_illustration
 from book_builder.image_processing import (
     ImagePlacement,
-    calculate_image_placement,
     fit_image,
     prepare_grayscale_image,
 )
@@ -175,21 +175,13 @@ def draw_title_page(
     image_top = top - 24
 
     if illustration_path is not None:
-        placement = calculate_image_placement(
+        placement = draw_illustration(
+            canvas=canvas,
             path=illustration_path,
             box_x=geometry.left,
             box_y=image_bottom,
             box_width=geometry.content_width,
             box_height=image_top - image_bottom,
-        )
-
-        canvas.drawImage(
-            str(illustration_path),
-            placement.x,
-            placement.y,
-            width=placement.width,
-            height=placement.height,
-            mask="auto",
         )
 
     draw_centered_paragraph(
@@ -296,27 +288,19 @@ def draw_story_page(
 
     illustration_height = geometry.content_height - text_area_height - illustration_gap
 
-    placement = calculate_image_placement(
-        path=illustration_path,
-        box_x=geometry.left,
-        box_y=geometry.bottom,
-        box_width=geometry.content_width,
-        box_height=illustration_height,
-    )
-
     paragraph.drawOn(
         canvas,
         geometry.left,
         text_bottom,
     )
 
-    canvas.drawImage(
-        str(illustration_path),
-        placement.x,
-        placement.y,
-        width=placement.width,
-        height=placement.height,
-        mask="auto",
+    placement = draw_illustration(
+        canvas=canvas,
+        path=illustration_path,
+        box_x=geometry.left,
+        box_y=geometry.bottom,
+        box_width=geometry.content_width,
+        box_height=illustration_height,
     )
 
     return placement

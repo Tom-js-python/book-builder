@@ -105,6 +105,24 @@ def test_fit_image_with_box_offset():
     )
 
 
+def test_fit_image_with_fractional_dimensions():
+    placement = fit_image(
+        image_width=150.5,
+        image_height=200.5,
+        box_x=36,
+        box_y=72,
+        box_width=400,
+        box_height=401,
+    )
+
+    assert placement == ImagePlacement(
+        x=85.5,
+        y=72,
+        width=301,
+        height=401,
+    )
+
+
 @pytest.mark.parametrize(
     ("width", "height"),
     [(0, 100), (100, 0), (-100, 100), (100, -100)],
