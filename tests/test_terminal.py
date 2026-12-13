@@ -491,3 +491,294 @@ def test_colored_validation_report_with_issues(
 
     assert "\033[31mErrors: 1\033[0m" in output
     assert "\033[33mWarnings: 1\033[0m" in output
+
+
+def test_live_progress_with_interactive_terminal(
+    interactive_stream,
+):
+    terminal = Terminal(stream=interactive_stream)
+
+    assert terminal.use_live_progress
+
+
+def test_live_progress_without_color(interactive_stream):
+    terminal = Terminal(
+        stream=interactive_stream,
+        no_color=True,
+    )
+
+    assert terminal.use_live_progress
+    assert not terminal.use_color
+
+
+def test_live_progress_with_noninteractive_stream():
+    terminal = Terminal(stream=StringIO())
+
+    assert not terminal.use_live_progress
+
+
+def test_live_progress_with_dumb_terminal(
+    interactive_stream,
+    monkeypatch,
+):
+    monkeypatch.setenv("TERM", "dumb")
+
+    terminal = Terminal(stream=interactive_stream)
+
+    assert not terminal.use_live_progress
+
+
+@pytest.mark.parametrize("total", [0, -1])
+def test_progress_with_invalid_total(total):
+    terminal = Terminal(stream=StringIO())
+
+    with pytest.raises(
+        ValueError,
+        match="Progress total must be positive",
+    ):
+        terminal.update_progress(0, total)
+
+
+@pytest.mark.parametrize("completed", [-1, 11])
+def test_progress_with_invalid_completed_pages(completed):
+    terminal = Terminal(stream=StringIO())
+
+    with pytest.raises(
+        ValueError,
+        match="Completed pages must be between zero and total",
+    ):
+        terminal.update_progress(completed, 10)
+
+
+@pytest.mark.parametrize(
+    ("completed", "total", "filled", "percentage"),
+    [
+        (0, 10, 0, 0),
+        (1, 10, 3, 10),
+        (5, 10, 15, 50),
+        (34, 46, 22, 73),
+        (10, 10, 30, 100),
+    ],
+)
+def test_interactive_progress_bar(
+    interactive_stream,
+    completed,
+    total,
+    filled,
+    percentage,
+):
+    terminal = Terminal(
+        stream=interactive_stream,
+        no_color=True,
+    )
+
+    terminal.update_progress(completed, total)
+
+    bar = "=" * filled + " " * (30 - filled)
+
+    expected = f"\r[{bar}] {percentage:3d}%  {completed:>{len(str(total))}}/{total}"
+
+    if completed == total:
+        expected += "\nAll pages generated. Saving PDF...\n"
+
+    assert interactive_stream.getvalue() == expected
+
+
+def test_colored_progress_bar(interactive_stream):
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.update_progress(5, 10)
+
+    bar = "=" * 15 + " " * 15
+
+    assert interactive_stream.getvalue() == (f"\r\033[32m[{bar}]  50%   5/10\033[0m")
+
+
+def test_live_progress_flushes_output(interactive_stream):
+    interactive_stream.flush = Mock()
+
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.update_progress(1, 10)
+
+    interactive_stream.flush.assert_called_once_with()
+
+
+def test_live_progress_updates_current_line(
+    interactive_stream,
+):
+    terminal = Terminal(
+        stream=interactive_stream,
+        no_color=True,
+    )
+
+    terminal.start_progress(10)
+    terminal.update_progress(1, 10)
+    terminal.update_progress(2, 10)
+
+    output = interactive_stream.getvalue()
+
+    assert output.count("\r") == 3
+    assert "\n" not in output
+    assert "\033" not in output
+    assert output.endswith(" 20%   2/10")
+
+
+def test_redirected_progress_reports_quarter_intervals():
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.start_progress(46)
+
+    for completed in range(1, 47):
+        terminal.update_progress(completed, 46)
+
+    assert stream.getvalue() == (
+        "Pages completed: 0/46 (0%)\n"
+        "Pages completed: 12/46 (26%)\n"
+        "Pages completed: 23/46 (50%)\n"
+        "Pages completed: 35/46 (76%)\n"
+        "Pages completed: 46/46 (100%)\n"
+        "All pages generated. Saving PDF...\n"
+    )
+
+
+def test_redirected_progress_with_small_total():
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.start_progress(2)
+    terminal.update_progress(1, 2)
+    terminal.update_progress(2, 2)
+
+    assert stream.getvalue() == (
+        "Pages completed: 0/2 (0%)\n"
+        "Pages completed: 1/2 (50%)\n"
+        "Pages completed: 2/2 (100%)\n"
+        "All pages generated. Saving PDF...\n"
+    )
+
+
+def test_redirected_progress_has_no_control_sequences():
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.start_progress(10)
+    terminal.update_progress(5, 10)
+    terminal.update_progress(10, 10)
+
+    output = stream.getvalue()
+
+    assert "\r" not in output
+    assert "\033" not in output
+
+
+def test_start_progress_resets_reporting_intervals():
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.start_progress(10)
+    terminal.update_progress(10, 10)
+
+    terminal.start_progress(10)
+
+    assert stream.getvalue().count("Pages completed: 0/10 (0%)") == 2
+
+
+def test_finish_active_progress(interactive_stream):
+    terminal = Terminal(
+        stream=interactive_stream,
+        no_color=True,
+    )
+
+    terminal.start_progress(10)
+    terminal.update_progress(3, 10)
+    terminal.finish_progress()
+
+    assert interactive_stream.getvalue().endswith(" 30%   3/10\n")
+
+
+def test_finish_inactive_progress(interactive_stream):
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.finish_progress()
+
+    assert interactive_stream.getvalue() == ""
+
+
+def test_finish_progress_is_idempotent(interactive_stream):
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.start_progress(10)
+    terminal.finish_progress()
+
+    original_output = interactive_stream.getvalue()
+
+    terminal.finish_progress()
+
+    assert interactive_stream.getvalue() == original_output
+
+
+def test_completed_progress_does_not_add_extra_newline(
+    interactive_stream,
+):
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.start_progress(10)
+    terminal.update_progress(10, 10)
+
+    original_output = interactive_stream.getvalue()
+
+    terminal.finish_progress()
+
+    assert interactive_stream.getvalue() == original_output
+
+
+def test_finish_redirected_progress():
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.start_progress(10)
+    terminal.finish_progress()
+
+    assert stream.getvalue() == ("Pages completed: 0/10 (0%)\n")
+
+
+def test_generation_summary(tmp_path):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    output_path = tmp_path / "interior.pdf"
+
+    terminal.generation_summary(
+        output_path=output_path,
+        file_size=2 * 1024**2,
+        elapsed_seconds=3.456,
+    )
+
+    assert stream.getvalue() == (
+        "[OK] Interior PDF saved.\n"
+        "\n"
+        f"File:             {output_path}\n"
+        "File size:        2.00 MiB\n"
+        "Generation time:  3.46 seconds\n"
+    )
+
+
+def test_colored_generation_summary(
+    interactive_stream,
+    tmp_path,
+):
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.generation_summary(
+        output_path=tmp_path / "interior.pdf",
+        file_size=1024**2,
+        elapsed_seconds=1.25,
+    )
+
+    output = interactive_stream.getvalue()
+
+    assert "\033[32m[OK] Interior PDF saved.\033[0m" in output
+
+    assert "\033[2mFile size:        \033[0m1.00 MiB" in output

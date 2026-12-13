@@ -1,6 +1,7 @@
 import os
 import sys
 from enum import StrEnum
+from pathlib import Path
 from typing import TextIO
 
 from book_builder.models import BookMetadata
@@ -8,6 +9,10 @@ from book_builder.validation import (
     ValidationResult,
     ValidationSeverity,
 )
+
+PROGRESS_BAR_WIDTH = 30
+PROGRESS_REPORT_INTERVAL = 25
+BYTES_PER_MEBIBYTE = 1024**2
 
 
 class AnsiStyle(StrEnum):
@@ -40,6 +45,13 @@ class Terminal:
             and not os.environ.get("NO_COLOR")
             and os.environ.get("TERM") != "dumb"
         )
+
+        self.use_live_progress = (
+            self.is_interactive and os.environ.get("TERM") != "dumb"
+        )
+
+        self._progress_active = False
+        self._last_progress_bucket = -1
 
     def style(
         self,
@@ -214,3 +226,90 @@ class Terminal:
                 warning_style,
             )
         )
+
+    def start_progress(self, total: int) -> None:
+        """Start reporting progress for a new operation."""
+        self._last_progress_bucket = -1
+        self.update_progress(0, total)
+
+    def update_progress(
+        self,
+        completed: int,
+        total: int,
+    ) -> None:
+        """Report completed pages."""
+        if total <= 0:
+            raise ValueError("Progress total must be positive.")
+
+        if not 0 <= completed <= total:
+            raise ValueError("Completed pages must be between zero and total.")
+
+        percentage = completed * 100 // total
+
+        if self.use_live_progress:
+            filled = completed * PROGRESS_BAR_WIDTH // total
+
+            bar = "=" * filled + " " * (PROGRESS_BAR_WIDTH - filled)
+
+            message = (
+                f"[{bar}] {percentage:3d}%  {completed:>{len(str(total))}}/{total}"
+            )
+
+            styled_message = self.style(
+                message,
+                AnsiStyle.GREEN,
+            )
+
+            print(
+                f"\r{styled_message}",
+                end="",
+                file=self.stream,
+                flush=True,
+            )
+
+            self._progress_active = True
+
+        else:
+            bucket = percentage // PROGRESS_REPORT_INTERVAL
+
+            if bucket > self._last_progress_bucket:
+                self.write(f"Pages completed: {completed}/{total} ({percentage}%)")
+
+                self._last_progress_bucket = bucket
+
+        if completed == total:
+            self.finish_progress()
+            self.write("All pages generated. Saving PDF...")
+
+    def finish_progress(self) -> None:
+        """Finish the current live progress line."""
+        if self._progress_active:
+            print(
+                file=self.stream,
+                flush=True,
+            )
+
+            self._progress_active = False
+
+    def generation_summary(
+        self,
+        output_path: Path,
+        file_size: int,
+        elapsed_seconds: float,
+    ) -> None:
+        """Display information about the generated PDF."""
+        self.success("Interior PDF saved.")
+        self.write()
+
+        file_size_mib = file_size / BYTES_PER_MEBIBYTE
+
+        fields = (
+            ("File", str(output_path)),
+            ("File size", f"{file_size_mib:.2f} MiB"),
+            ("Generation time", f"{elapsed_seconds:.2f} seconds"),
+        )
+
+        for label, value in fields:
+            padded_label = f"{label + ':':<18}"
+
+            self.write(f"{self.style(padded_label, AnsiStyle.DIM)}{value}")

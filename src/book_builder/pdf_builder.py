@@ -11,6 +11,7 @@ from book_builder.image_processing import (
     ArtworkDiagnostic,
     ImagePlacement,
 )
+from book_builder.models import Book
 from book_builder.page_layouts import (
     draw_activity_page,
     draw_copyright_page,
@@ -92,6 +93,26 @@ def build_interior(
     if not validation_result.is_valid:
         raise BookValidationError(validation_result)
 
+    return render_interior(
+        book=book,
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+        output_path=output_path,
+        on_page_complete=on_page_complete,
+        on_image_placed=on_image_placed,
+    )
+
+
+def render_interior(
+    book: Book,
+    book_dir: Path,
+    fonts_dir: Path,
+    output_path: Path,
+    *,
+    on_page_complete: Callable[[int], None] | None = None,
+    on_image_placed: Callable[[ArtworkDiagnostic], None] | None = None,
+) -> Path:
+    """Render an already loaded and validated book to PDF."""
     metadata = book.metadata
 
     single_sided = metadata.illustration_printing.strip().lower() == "single-sided"

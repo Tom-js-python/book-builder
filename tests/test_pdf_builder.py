@@ -6,6 +6,7 @@ from PIL import Image
 from pypdf import PdfReader
 from reportlab.lib.styles import ParagraphStyle
 
+from book_builder.book import load_book
 from book_builder.geometry import PageGeometry
 from book_builder.image_processing import (
     ArtworkDiagnostic,
@@ -15,6 +16,7 @@ from book_builder.image_processing import (
 from book_builder.pdf_builder import (
     build_interior,
     build_title_page,
+    render_interior,
 )
 from book_builder.typography import FONT_VARIANTS
 from book_builder.validation import (
@@ -1764,3 +1766,107 @@ def test_build_interior_with_svg_diagnostics(
 
             assert not page.extract_text().strip()
             assert len(page.images) == 0
+
+
+def test_build_interior_delegates_to_renderer(
+    book_with_copyright,
+    tmp_path,
+):
+    book_dir = book_with_copyright
+    fonts_dir = tmp_path / "fonts"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    book = load_book(book_dir)
+
+    completed_pages = []
+    artwork_diagnostics = []
+
+    page_callback = completed_pages.append
+    image_callback = artwork_diagnostics.append
+
+    with (
+        patch(
+            "book_builder.pdf_builder.load_book",
+            return_value=book,
+        ) as mock_load,
+        patch(
+            "book_builder.pdf_builder.validate_book",
+            return_value=ValidationResult(),
+        ) as mock_validate,
+        patch(
+            "book_builder.pdf_builder.render_interior",
+            return_value=output_path,
+        ) as mock_render,
+    ):
+        result = build_interior(
+            book_dir,
+            fonts_dir,
+            output_path,
+            on_page_complete=page_callback,
+            on_image_placed=image_callback,
+        )
+
+    assert result == output_path
+
+    mock_load.assert_called_once_with(book_dir)
+
+    mock_validate.assert_called_once_with(
+        book=book,
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+    )
+
+    mock_render.assert_called_once_with(
+        book=book,
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+        output_path=output_path,
+        on_page_complete=page_callback,
+        on_image_placed=image_callback,
+    )
+
+
+def test_render_interior_does_not_reload_or_revalidate_book(
+    valid_interior,
+    builtin_pdf_fonts,
+):
+    book_dir, fonts_dir = valid_interior
+    book = load_book(book_dir)
+
+    output_path = book_dir / "output" / "interior.pdf"
+
+    completed_pages = []
+    artwork_diagnostics = []
+
+    with (
+        patch("book_builder.pdf_builder.load_book") as mock_load,
+        patch("book_builder.pdf_builder.validate_book") as mock_validate,
+    ):
+        result = render_interior(
+            book=book,
+            book_dir=book_dir,
+            fonts_dir=fonts_dir,
+            output_path=output_path,
+            on_page_complete=completed_pages.append,
+            on_image_placed=artwork_diagnostics.append,
+        )
+
+    assert result == output_path
+    assert output_path.is_file()
+
+    reader = PdfReader(output_path)
+
+    assert len(reader.pages) == 8
+    assert completed_pages == list(range(1, 9))
+
+    assert len(artwork_diagnostics) == 4
+
+    assert [diagnostic.page_number for diagnostic in artwork_diagnostics] == [
+        1,
+        3,
+        5,
+        7,
+    ]
+
+    mock_load.assert_not_called()
+    mock_validate.assert_not_called()

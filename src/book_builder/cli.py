@@ -3,8 +3,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from time import perf_counter
 
 from book_builder.book import load_book
+from book_builder.image_processing import ArtworkDiagnostic
+from book_builder.pdf_builder import render_interior
 from book_builder.terminal import Terminal
 from book_builder.validation import validate_book
 
@@ -58,6 +61,12 @@ def create_parser() -> argparse.ArgumentParser:
             "Defaults to output/interior.pdf "
             "inside the book directory."
         ),
+    )
+
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow replacement of an existing output PDF.",
     )
 
     parser.add_argument(
@@ -151,6 +160,57 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not result.is_valid:
         return 1
 
-    terminal.write("Book validated successfully.")
+    if paths.output_path.suffix.lower() != ".pdf":
+        terminal.error("Output filename must have a .pdf extension.")
+        return 1
+
+    if paths.output_path.exists() and not args.overwrite:
+        terminal.error(f"Output PDF already exists: {paths.output_path}")
+        terminal.write("Use --overwrite to replace the existing PDF.")
+        return 1
+
+    terminal.section(
+        2,
+        4,
+        "Generating interior",
+    )
+
+    artwork_diagnostics: list[ArtworkDiagnostic] = []
+    total_pages = book.metadata.total_page_count
+
+    start_time = perf_counter()
+
+    try:
+        terminal.start_progress(total_pages)
+
+        generated_path = render_interior(
+            book=book,
+            book_dir=paths.book_dir,
+            fonts_dir=paths.fonts_dir,
+            output_path=paths.output_path,
+            on_page_complete=lambda completed: terminal.update_progress(
+                completed,
+                total_pages,
+            ),
+            on_image_placed=artwork_diagnostics.append,
+        )
+
+        elapsed_seconds = perf_counter() - start_time
+        file_size = generated_path.stat().st_size
+
+    except (OSError, ValueError) as exc:
+        terminal.finish_progress()
+        terminal.error(f"Unable to generate interior PDF: {exc}")
+        return 1
+
+    terminal.finish_progress()
+
+    terminal.generation_summary(
+        output_path=generated_path,
+        file_size=file_size,
+        elapsed_seconds=elapsed_seconds,
+    )
+
+    terminal.separator()
 
     return 0
