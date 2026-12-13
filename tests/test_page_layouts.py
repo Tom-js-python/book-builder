@@ -168,12 +168,14 @@ def test_paragraph_text_formatting(
     assert actual_text == expected
 
 
+@pytest.mark.parametrize("extension", ["png", "svg"])
 def test_draw_complete_title_page(
     canvas,
     metadata,
     geometry,
+    extension,
 ):
-    illustration_path = Path("TitleIllustration.png")
+    illustration_path = Path(f"TitleIllustration.{extension}")
 
     metadata.title_page_title = "The Enchanted\nForest"
 
@@ -186,7 +188,7 @@ def test_draw_complete_title_page(
 
     with (
         patch("book_builder.page_layouts.draw_centered_paragraph") as mock_draw,
-        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+        patch("book_builder.page_layouts.draw_illustration") as mock_illustration,
     ):
         mock_draw.side_effect = [
             722.4,
@@ -195,9 +197,9 @@ def test_draw_complete_title_page(
             48,
         ]
 
-        mock_placement.return_value = placement
+        mock_illustration.return_value = placement
 
-        draw_title_page(
+        result = draw_title_page(
             canvas,
             metadata,
             geometry,
@@ -244,7 +246,8 @@ def test_draw_complete_title_page(
         72,
     )
 
-    mock_placement.assert_called_once_with(
+    mock_illustration.assert_called_once_with(
+        canvas=canvas,
         path=illustration_path,
         box_x=36,
         box_y=96,
@@ -252,14 +255,9 @@ def test_draw_complete_title_page(
         box_height=450,
     )
 
-    canvas.drawImage.assert_called_once_with(
-        str(illustration_path),
-        100,
-        120,
-        width=400,
-        height=420,
-        mask="auto",
-    )
+    canvas.drawImage.assert_not_called()
+
+    assert result == placement
 
 
 @pytest.mark.parametrize(
@@ -286,11 +284,11 @@ def test_title_page_optional_content(
 
     with (
         patch("book_builder.page_layouts.draw_centered_paragraph") as mock_draw,
-        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+        patch("book_builder.page_layouts.draw_illustration") as mock_illustration,
     ):
         mock_draw.return_value = 500
 
-        draw_title_page(
+        result = draw_title_page(
             canvas,
             metadata,
             geometry,
@@ -312,8 +310,10 @@ def test_title_page_optional_content(
 
     assert actual_texts == expected_texts
 
-    mock_placement.assert_not_called()
+    mock_illustration.assert_not_called()
     canvas.drawImage.assert_not_called()
+
+    assert result is None
 
 
 def test_draw_copyright_page(
@@ -415,13 +415,15 @@ def test_copyright_page_content_overflow(
     paragraph.drawOn.assert_not_called()
 
 
+@pytest.mark.parametrize("extension", ["png", "svg"])
 def test_draw_story_page(
     canvas,
     metadata,
     geometry,
     story_page,
+    extension,
 ):
-    illustration_path = Path("Image01.png")
+    illustration_path = Path(f"Image01.{extension}")
 
     paragraph = Mock()
     paragraph.wrap.return_value = (540, 52.8)
@@ -435,12 +437,12 @@ def test_draw_story_page(
 
     with (
         patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
-        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+        patch("book_builder.page_layouts.draw_illustration") as mock_illustration,
     ):
         mock_create.return_value = paragraph
-        mock_placement.return_value = placement
+        mock_illustration.return_value = placement
 
-        draw_story_page(
+        result = draw_story_page(
             canvas,
             metadata,
             geometry,
@@ -467,7 +469,8 @@ def test_draw_story_page(
     assert x == 36
     assert y == pytest.approx(675.6)
 
-    mock_placement.assert_called_once_with(
+    mock_illustration.assert_called_once_with(
+        canvas=canvas,
         path=illustration_path,
         box_x=36,
         box_y=36,
@@ -475,14 +478,9 @@ def test_draw_story_page(
         box_height=594,
     )
 
-    canvas.drawImage.assert_called_once_with(
-        str(illustration_path),
-        36,
-        63,
-        width=540,
-        height=540,
-        mask="auto",
-    )
+    canvas.drawImage.assert_not_called()
+
+    assert result == placement
 
 
 def test_story_page_uses_metadata_font_size(
@@ -498,11 +496,11 @@ def test_story_page_uses_metadata_font_size(
 
     with (
         patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
-        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+        patch("book_builder.page_layouts.draw_illustration") as mock_illustration,
     ):
         mock_create.return_value = paragraph
 
-        mock_placement.return_value = ImagePlacement(
+        mock_illustration.return_value = ImagePlacement(
             x=36,
             y=63,
             width=540,
@@ -535,7 +533,7 @@ def test_story_page_text_overflow(
 
     with (
         patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
-        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+        patch("book_builder.page_layouts.draw_illustration") as mock_illustration,
     ):
         mock_create.return_value = paragraph
 
@@ -552,7 +550,7 @@ def test_story_page_text_overflow(
             )
 
     paragraph.drawOn.assert_not_called()
-    mock_placement.assert_not_called()
+    mock_illustration.assert_not_called()
     canvas.drawImage.assert_not_called()
 
 
@@ -567,11 +565,11 @@ def test_story_page_text_fits_exactly(
 
     with (
         patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,
-        patch("book_builder.page_layouts.calculate_image_placement") as mock_placement,
+        patch("book_builder.page_layouts.draw_illustration") as mock_illustration,
     ):
         mock_create.return_value = paragraph
 
-        mock_placement.return_value = ImagePlacement(
+        mock_illustration.return_value = ImagePlacement(
             x=36,
             y=63,
             width=540,
@@ -592,7 +590,16 @@ def test_story_page_text_fits_exactly(
         648,
     )
 
-    canvas.drawImage.assert_called_once()
+    mock_illustration.assert_called_once_with(
+        canvas=canvas,
+        path=Path("Image01.png"),
+        box_x=36,
+        box_y=36,
+        box_width=540,
+        box_height=594,
+    )
+
+    canvas.drawImage.assert_not_called()
 
 
 def test_draw_meet_the_cats_page(
@@ -633,7 +640,7 @@ def test_draw_meet_the_cats_page(
 
             mock_prepare.return_value = photo
 
-            draw_meet_the_cats_page(
+            result = draw_meet_the_cats_page(
                 canvas,
                 metadata,
                 geometry,
@@ -720,6 +727,13 @@ def test_draw_meet_the_cats_page(
         pytest.approx(150.4),
     )
 
+    assert isinstance(result, ImagePlacement)
+
+    assert result.x == pytest.approx(36)
+    assert result.y == pytest.approx(287.6)
+    assert result.width == pytest.approx(540)
+    assert result.height == pytest.approx(270)
+
 
 def test_draw_meet_the_cats_page_without_photo(
     canvas,
@@ -748,7 +762,7 @@ def test_draw_meet_the_cats_page_without_photo(
             paragraph_two,
         ]
 
-        draw_meet_the_cats_page(
+        result = draw_meet_the_cats_page(
             canvas,
             metadata,
             geometry,
@@ -777,6 +791,8 @@ def test_draw_meet_the_cats_page_without_photo(
         36,
         pytest.approx(314.6),
     )
+
+    assert result is None
 
 
 def test_draw_meet_the_cats_page_without_caption(
@@ -811,7 +827,7 @@ def test_draw_meet_the_cats_page_without_caption(
 
             mock_prepare.return_value = photo
 
-            draw_meet_the_cats_page(
+            result = draw_meet_the_cats_page(
                 canvas,
                 metadata,
                 geometry,
@@ -826,6 +842,16 @@ def test_draw_meet_the_cats_page_without_caption(
     heading.drawOn.assert_called_once()
     paragraph_one.drawOn.assert_called_once()
     paragraph_two.drawOn.assert_called_once()
+
+    assert isinstance(result, ImagePlacement)
+
+    _, x, y = canvas.drawImage.call_args.args
+    dimensions = canvas.drawImage.call_args.kwargs
+
+    assert result.x == pytest.approx(x)
+    assert result.y == pytest.approx(y)
+    assert result.width == pytest.approx(dimensions["width"])
+    assert result.height == pytest.approx(dimensions["height"])
 
 
 def test_meet_the_cats_content_overflow(

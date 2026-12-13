@@ -9,8 +9,9 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph
 
 from book_builder.geometry import PageGeometry
+from book_builder.illustration_rendering import draw_illustration
 from book_builder.image_processing import (
-    calculate_image_placement,
+    ImagePlacement,
     fit_image,
     prepare_grayscale_image,
 )
@@ -127,11 +128,13 @@ def draw_title_page(
     metadata: BookMetadata,
     geometry: PageGeometry,
     illustration_path: Path | None = None,
-) -> None:
+) -> ImagePlacement | None:
     """Draw a book's title page."""
     font_family = metadata.interior_font
 
     top = geometry.top - 12
+
+    placement: ImagePlacement | None = None
 
     if metadata.series_title:
         top = draw_centered_paragraph(
@@ -172,21 +175,13 @@ def draw_title_page(
     image_top = top - 24
 
     if illustration_path is not None:
-        placement = calculate_image_placement(
+        placement = draw_illustration(
+            canvas=canvas,
             path=illustration_path,
             box_x=geometry.left,
             box_y=image_bottom,
             box_width=geometry.content_width,
             box_height=image_top - image_bottom,
-        )
-
-        canvas.drawImage(
-            str(illustration_path),
-            placement.x,
-            placement.y,
-            width=placement.width,
-            height=placement.height,
-            mask="auto",
         )
 
     draw_centered_paragraph(
@@ -197,6 +192,8 @@ def draw_title_page(
         geometry,
         credit_top,
     )
+
+    return placement
 
 
 def draw_copyright_page(
@@ -263,7 +260,7 @@ def draw_story_page(
     geometry: PageGeometry,
     story_page: StoryPage,
     illustration_path: Path,
-) -> None:
+) -> ImagePlacement:
     """Draw an illustrated story page."""
     font_family = metadata.interior_font
 
@@ -291,7 +288,14 @@ def draw_story_page(
 
     illustration_height = geometry.content_height - text_area_height - illustration_gap
 
-    placement = calculate_image_placement(
+    paragraph.drawOn(
+        canvas,
+        geometry.left,
+        text_bottom,
+    )
+
+    placement = draw_illustration(
+        canvas=canvas,
         path=illustration_path,
         box_x=geometry.left,
         box_y=geometry.bottom,
@@ -299,20 +303,7 @@ def draw_story_page(
         box_height=illustration_height,
     )
 
-    paragraph.drawOn(
-        canvas,
-        geometry.left,
-        text_bottom,
-    )
-
-    canvas.drawImage(
-        str(illustration_path),
-        placement.x,
-        placement.y,
-        width=placement.width,
-        height=placement.height,
-        mask="auto",
-    )
+    return placement
 
 
 def draw_meet_the_cats_page(
@@ -321,7 +312,7 @@ def draw_meet_the_cats_page(
     geometry: PageGeometry,
     content: SupportingContent,
     photo_path: Path | None = None,
-) -> None:
+) -> ImagePlacement | None:
     """Draw the introductory page about the real cats."""
     font_family = metadata.interior_font
 
@@ -333,6 +324,8 @@ def draw_meet_the_cats_page(
     caption_gap = 8
     body_gap = 36
     paragraph_spacing = 14
+
+    placement: ImagePlacement | None = None
 
     heading = create_centered_paragraph(
         content.heading,
@@ -431,12 +424,19 @@ def draw_meet_the_cats_page(
     if photo is not None:
         top -= photo_height
 
-        canvas.drawImage(
-            ImageReader(photo),
-            geometry.center_x - photo_width / 2,
-            top,
+        placement = ImagePlacement(
+            x=geometry.center_x - photo_width / 2,
+            y=top,
             width=photo_width,
             height=photo_height,
+        )
+
+        canvas.drawImage(
+            ImageReader(photo),
+            placement.x,
+            placement.y,
+            width=placement.width,
+            height=placement.height,
         )
 
         if caption is not None:
@@ -454,6 +454,8 @@ def draw_meet_the_cats_page(
         top -= height
         paragraph.drawOn(canvas, geometry.left, top)
         top -= paragraph_spacing
+
+    return placement
 
 
 def draw_activity_page(

@@ -15,8 +15,8 @@ class ImagePlacement:
 
 
 def fit_image(
-    image_width: int,
-    image_height: int,
+    image_width: float,
+    image_height: float,
     box_x: float,
     box_y: float,
     box_width: float,
@@ -46,6 +46,57 @@ def fit_image(
         width=width,
         height=height,
     )
+
+
+@dataclass(frozen=True)
+class ImageResolution:
+    """Effective image resolution at its printed dimensions."""
+
+    horizontal_ppi: float
+    vertical_ppi: float
+
+    @property
+    def minimum_ppi(self) -> float:
+        """Return the lower of the two effective resolutions."""
+        return min(
+            self.horizontal_ppi,
+            self.vertical_ppi,
+        )
+
+
+@dataclass(frozen=True)
+class ArtworkDiagnostic:
+    """Common diagnostic information about artwork placed in a book."""
+
+    path: Path
+    page_number: int
+    placement: ImagePlacement
+
+    @property
+    def printed_width(self) -> float:
+        """Return the printed width in inches."""
+        return self.placement.width / 72
+
+    @property
+    def printed_height(self) -> float:
+        """Return the printed height in inches."""
+        return self.placement.height / 72
+
+
+@dataclass(frozen=True)
+class ImageDiagnostic(ArtworkDiagnostic):
+    """Diagnostic information about a raster image."""
+
+    pixel_width: int
+    pixel_height: int
+    resolution: ImageResolution
+
+
+@dataclass(frozen=True)
+class SvgDiagnostic(ArtworkDiagnostic):
+    """Diagnostic information about an SVG illustration."""
+
+    contains_image_elements: bool
 
 
 def get_image_dimensions(path: Path) -> tuple[int, int]:
@@ -97,3 +148,67 @@ def prepare_grayscale_image(
         image = ImageEnhance.Contrast(image).enhance(contrast)
 
     return image
+
+
+def calculate_effective_resolution(
+    image_width: int,
+    image_height: int,
+    placement: ImagePlacement,
+) -> ImageResolution:
+    """Calculate effective PPI from pixels and printed dimensions."""
+    if image_width <= 0 or image_height <= 0:
+        raise ValueError("Image dimensions must be positive.")
+
+    if placement.width <= 0 or placement.height <= 0:
+        raise ValueError("Placement dimensions must be positive.")
+
+    points_per_inch = 72
+
+    printed_width = placement.width / points_per_inch
+    printed_height = placement.height / points_per_inch
+
+    return ImageResolution(
+        horizontal_ppi=image_width / printed_width,
+        vertical_ppi=image_height / printed_height,
+    )
+
+
+def get_effective_resolution(
+    path: Path,
+    placement: ImagePlacement,
+) -> ImageResolution:
+    """Calculate the effective print resolution of an image file."""
+    image_width, image_height = get_image_dimensions(path)
+
+    return calculate_effective_resolution(
+        image_width=image_width,
+        image_height=image_height,
+        placement=placement,
+    )
+
+
+def create_image_diagnostic(
+    path: Path,
+    page_number: int,
+    placement: ImagePlacement,
+) -> ImageDiagnostic:
+    """Create diagnostics for an image at its printed placement."""
+    if page_number <= 0:
+        raise ValueError("Page number must be positive.")
+
+    pixel_width, pixel_height = get_image_dimensions(path)
+
+    resolution = calculate_effective_resolution(
+        image_width=pixel_width,
+        image_height=pixel_height,
+        placement=placement,
+    )
+
+    return ImageDiagnostic(
+        path=path,
+        page_number=page_number,
+        pixel_width=pixel_width,
+        pixel_height=pixel_height,
+        placement=placement,
+        resolution=resolution,
+    )

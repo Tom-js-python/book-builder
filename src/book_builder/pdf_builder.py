@@ -3,8 +3,15 @@ from pathlib import Path
 
 from reportlab.pdfgen.canvas import Canvas
 
+from book_builder.artwork_diagnostics import create_artwork_diagnostic
 from book_builder.book import load_book
 from book_builder.geometry import PageGeometry
+from book_builder.illustration_paths import get_story_illustration_path
+from book_builder.image_processing import (
+    ArtworkDiagnostic,
+    ImagePlacement,
+)
+from book_builder.models import Book
 from book_builder.page_layouts import (
     draw_activity_page,
     draw_copyright_page,
@@ -13,6 +20,10 @@ from book_builder.page_layouts import (
     draw_title_page,
 )
 from book_builder.typography import register_fonts
+from book_builder.validation import (
+    BookValidationError,
+    validate_book,
+)
 
 
 def build_title_page(
@@ -68,10 +79,43 @@ def build_interior(
     output_path: Path,
     *,
     on_page_complete: Callable[[int], None] | None = None,
+    on_image_placed: Callable[[ArtworkDiagnostic], None] | None = None,
 ) -> Path:
     """Generate the book's interior PDF."""
     book = load_book(book_dir)
+
+    validation_result = validate_book(
+        book=book,
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+    )
+
+    if not validation_result.is_valid:
+        raise BookValidationError(validation_result)
+
+    return render_interior(
+        book=book,
+        book_dir=book_dir,
+        fonts_dir=fonts_dir,
+        output_path=output_path,
+        on_page_complete=on_page_complete,
+        on_image_placed=on_image_placed,
+    )
+
+
+def render_interior(
+    book: Book,
+    book_dir: Path,
+    fonts_dir: Path,
+    output_path: Path,
+    *,
+    on_page_complete: Callable[[int], None] | None = None,
+    on_image_placed: Callable[[ArtworkDiagnostic], None] | None = None,
+) -> Path:
+    """Render an already loaded and validated book to PDF."""
     metadata = book.metadata
+
+    single_sided = metadata.illustration_printing.strip().lower() == "single-sided"
 
     geometry = PageGeometry.from_metadata(metadata)
 
@@ -126,13 +170,33 @@ def build_interior(
         if on_page_complete is not None:
             on_page_complete(completed_pages)
 
+    def report_image(
+        path: Path | None,
+        placement: ImagePlacement | None,
+    ) -> None:
+        if on_image_placed is None:
+            return
+
+        if path is None or placement is None:
+            return
+
+        diagnostic = create_artwork_diagnostic(
+            path=path,
+            page_number=completed_pages + 1,
+            placement=placement,
+        )
+
+        on_image_placed(diagnostic)
+
     # Page 1: Title page
-    draw_title_page(
+    placement = draw_title_page(
         canvas,
         metadata,
         geometry,
         illustration_path,
     )
+
+    report_image(illustration_path, placement)
 
     finish_page()
 
@@ -148,11 +212,13 @@ def build_interior(
 
     # Illustrated story pages
     for story_page in book.manuscript.pages:
-        illustration_path = (
-            book_dir / "illustrations" / f"Image{story_page.page_number:02d}.png"
+        illustration_path = get_story_illustration_path(
+            book_dir=book_dir,
+            metadata=metadata,
+            page_number=story_page.page_number,
         )
 
-        draw_story_page(
+        placement = draw_story_page(
             canvas,
             metadata,
             geometry,
@@ -160,14 +226,16 @@ def build_interior(
             illustration_path,
         )
 
+        report_image(illustration_path, placement)
+
         finish_page()
 
         # Blank reverse for single-sided illustrations
-        if metadata.illustration_printing.lower() == "single-sided":
+        if single_sided:
             finish_page()
 
     if meet_the_cats_content is not None:
-        draw_meet_the_cats_page(
+        placement = draw_meet_the_cats_page(
             canvas,
             metadata,
             geometry,
@@ -175,9 +243,14 @@ def build_interior(
             meet_the_cats_photo_path,
         )
 
+        report_image(
+            meet_the_cats_photo_path,
+            placement,
+        )
+
         finish_page()
 
-        if metadata.illustration_printing.lower() == "single-sided":
+        if single_sided:
             finish_page()
 
     if activity_content is not None:
@@ -190,7 +263,7 @@ def build_interior(
 
         finish_page()
 
-        if metadata.illustration_printing.lower() == "single-sided":
+        if single_sided:
             finish_page()
 
     canvas.save()

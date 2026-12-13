@@ -1,6 +1,21 @@
+from enum import StrEnum
+from pathlib import Path
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+
+class IllustrationFormat(StrEnum):
+    """Supported file formats for story illustrations."""
+
+    PNG = "png"
+    SVG = "svg"
 
 
 class TrimSize(BaseModel):
@@ -61,6 +76,11 @@ class BookMetadata(BaseModel):
     page_numbers: bool
     illustration_placement: str
     illustration_printing: str
+    illustration_directory: str = Field(
+        default="illustrations",
+        min_length=1,
+    )
+    illustration_format: IllustrationFormat = IllustrationFormat.PNG
 
     # Supporting artwork
     title_illustration: str | None = None
@@ -72,6 +92,24 @@ class BookMetadata(BaseModel):
     # AI disclosure
     ai_generated_text: bool
     ai_generated_illustrations: bool
+
+    @field_validator("illustration_directory")
+    @classmethod
+    def validate_illustration_directory(cls, value: str) -> str:
+        """Ensure the illustration directory is relative to the book."""
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Illustration directory must not be empty.")
+
+        path = Path(value)
+
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(
+                "Illustration directory must be relative to the book directory."
+            )
+
+        return value
 
     @model_validator(mode="after")
     def validate_page_configuration(self) -> Self:

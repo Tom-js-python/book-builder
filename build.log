@@ -1,0 +1,92 @@
+BOOK BUILDER
+Version 0.1.0
+------------------------------------------------------------
+Book directory:  /Users/thomasbrown/Documents/AdventuresOfTobyAndMrT/Books/TobyandMrTandtheFallenStar
+Fonts directory: /Users/thomasbrown/Documents/AdventuresOfTobyAndMrT/fonts
+Output PDF:      /Users/thomasbrown/Documents/AdventuresOfTobyAndMrT/Books/TobyandMrTandtheFallenStar/output/interior_cli_validated.pdf
+
+Toby and Mr. T and the Fallen Star
+A Magical Story and Colouring Book
+
+Author:         Thomas Brown
+Format:         Paperback
+Trim size:      8.5 x 11 inches
+Interior:       Black and White
+Bleed:          No bleed
+Total pages:    46
+Story pages:    20
+Interior font:  Nunito
+Illustrations:  SVG / Single-sided
+------------------------------------------------------------
+
+[1/4] VALIDATING BOOK
+[WARNING] ISBN not yet assigned.
+[OK] Pre-generation validation passed.
+
+Errors: 0
+Warnings: 1
+------------------------------------------------------------
+
+[2/4] GENERATING INTERIOR
+Pages completed: 0/46 (0%)
+Pages completed: 12/46 (26%)
+Pages completed: 23/46 (50%)
+Pages completed: 35/46 (76%)
+Pages completed: 46/46 (100%)
+All pages generated. Saving PDF...
+[OK] Interior PDF saved.
+
+File:             /Users/thomasbrown/Documents/AdventuresOfTobyAndMrT/Books/TobyandMrTandtheFallenStar/output/interior_cli_validated.pdf
+File size:        4.42 MiB
+Generation time:  2.77 seconds
+------------------------------------------------------------
+
+[3/4] ARTWORK QUALITY REPORT
+Total artwork placements:   22
+SVG illustrations:          21
+Raster images:              1
+
+SVG artwork: 95.5%
+Raster artwork: 4.5%
+
+[OK] No image elements found in 21 SVG sources.
+
+Raster artwork inspection
+
+Page 43 - MeetTheCats.png
+Pixel dimensions:           1862 x 747
+Printed dimensions:         7.50 x 3.01 inches
+Effective resolution:       248.3 PPI
+Recommended resolution:     300 PPI
+[WARNING] Below recommended resolution.
+
+Minimum raster resolution:  248.3 PPI
+Maximum raster resolution:  248.3 PPI
+Mean raster resolution:     248.3 PPI
+------------------------------------------------------------
+
+[4/4] VALIDATING GENERATED PDF
+[WARNING] Raster artwork MeetTheCats.png on PDF page 43 has an effective resolution of 248.3 PPI, below the recommended 300 PPI.
+[OK] Post-generation validation passed.
+
+Errors: 0
+Warnings: 1
+------------------------------------------------------------
+
+BUILD SUCCESSFUL
+Interior PDF generated and validated.
+
+Expected pages:             46
+Artwork placements:         22
+File size:                  4.42 MiB
+Generation time:            2.77 seconds
+
+Pre-generation warnings:    1
+Post-generation warnings:   1
+Total warnings:             2
+Total errors:               0
+
+[WARNING] Build completed with warnings.
+
+Output: /Users/thomasbrown/Documents/AdventuresOfTobyAndMrT/Books/TobyandMrTandtheFallenStar/output/interior_cli_validated.pdf
+------------------------------------------------------------
