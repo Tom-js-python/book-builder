@@ -1,6 +1,7 @@
 import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import IntEnum
 from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
@@ -21,6 +22,15 @@ class BuildPaths:
     book_dir: Path
     fonts_dir: Path
     output_path: Path
+
+
+class ExitCode(IntEnum):
+    """Standard command-line application exit codes."""
+
+    SUCCESS = 0
+    FAILURE = 1
+    USAGE_ERROR = 2
+    INTERRUPTED = 130
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -116,13 +126,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = create_parser()
     args = parser.parse_args(argv)
 
-    paths = resolve_paths(
-        book_dir=args.book_dir,
-        fonts_dir=args.fonts_dir,
-        output_path=args.output,
-    )
-
     terminal = Terminal(no_color=args.no_color)
+
+    try:
+        return run_build(args, terminal)
+    except KeyboardInterrupt:
+        terminal.finish_progress()
+        terminal.warning("Build interrupted by user.")
+        return ExitCode.INTERRUPTED
+
+
+def run_build(
+    args: argparse.Namespace,
+    terminal: Terminal,
+) -> ExitCode:
+    """Execute the book build workflow."""
+    try:
+        paths = resolve_paths(
+            book_dir=args.book_dir,
+            fonts_dir=args.fonts_dir,
+            output_path=args.output,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        terminal.error(f"Unable to resolve build paths: {exc}")
+        return ExitCode.FAILURE
 
     terminal.application_header(version("book-builder"))
 
@@ -135,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         book = load_book(paths.book_dir)
     except (OSError, ValueError) as exc:
         terminal.error(f"Unable to load book: {exc}")
-        return 1
+        return ExitCode.FAILURE
 
     terminal.book_summary(book.metadata)
 
@@ -145,11 +172,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "Validating book",
     )
 
-    pre_validation = validate_book(
-        book=book,
-        book_dir=paths.book_dir,
-        fonts_dir=paths.fonts_dir,
-    )
+    try:
+        pre_validation = validate_book(
+            book=book,
+            book_dir=paths.book_dir,
+            fonts_dir=paths.fonts_dir,
+        )
+    except (OSError, ValueError) as exc:
+        terminal.error(f"Unable to validate book: {exc}")
+        return ExitCode.FAILURE
 
     terminal.validation_report(
         pre_validation,
@@ -160,16 +191,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     terminal.separator()
 
     if not pre_validation.is_valid:
-        return 1
+        return ExitCode.FAILURE
 
     if paths.output_path.suffix.lower() != ".pdf":
         terminal.error("Output filename must have a .pdf extension.")
-        return 1
+        return ExitCode.FAILURE
 
     if paths.output_path.exists() and not args.overwrite:
         terminal.error(f"Output PDF already exists: {paths.output_path}")
         terminal.write("Use --overwrite to replace the existing PDF.")
-        return 1
+        return ExitCode.FAILURE
 
     terminal.section(
         2,
@@ -203,8 +234,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file_size = generated_path.stat().st_size
 
             except (OSError, ValueError) as exc:
+                terminal.finish_progress()
                 terminal.error(f"Unable to generate interior PDF: {exc}")
-                return 1
+                return ExitCode.FAILURE
 
             finally:
                 terminal.finish_progress()
@@ -233,11 +265,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "Validating generated PDF",
             )
 
-            post_validation = validate_generated_pdf(
-                pdf_path=generated_path,
-                book=book,
-                artwork_diagnostics=artwork_diagnostics,
-            )
+            try:
+                post_validation = validate_generated_pdf(
+                    pdf_path=generated_path,
+                    book=book,
+                    artwork_diagnostics=artwork_diagnostics,
+                )
+            except (OSError, ValueError) as exc:
+                terminal.error(f"Unable to validate generated PDF: {exc}")
+                return ExitCode.FAILURE
 
             terminal.validation_report(
                 post_validation,
@@ -268,8 +304,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             terminal.separator()
 
-            return 0 if post_validation.is_valid else 1
+            return ExitCode.SUCCESS if post_validation.is_valid else ExitCode.FAILURE
 
     except OSError as exc:
         terminal.error(f"Unable to complete PDF build: {exc}")
-        return 1
+        return ExitCode.FAILURE

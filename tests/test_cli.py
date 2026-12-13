@@ -7,6 +7,7 @@ import pytest
 
 from book_builder.cli import (
     BuildPaths,
+    ExitCode,
     create_parser,
     main,
     resolve_paths,
@@ -1291,4 +1292,220 @@ def test_main_removes_temporary_directory_after_success(
 
     assert output_path.is_file()
 
+    assert not list(output_path.parent.glob(".book-builder-*"))
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "expected"),
+    [
+        (ExitCode.SUCCESS, 0),
+        (ExitCode.FAILURE, 1),
+        (ExitCode.USAGE_ERROR, 2),
+        (ExitCode.INTERRUPTED, 130),
+    ],
+)
+def test_exit_code_values(exit_code, expected):
+    assert isinstance(exit_code, int)
+    assert exit_code == expected
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        OSError("Unable to access directory."),
+        RuntimeError("Unable to resolve home directory."),
+        ValueError("Invalid path."),
+    ],
+)
+def test_main_handles_path_resolution_failure(
+    tmp_path,
+    capsys,
+    monkeypatch,
+    exception,
+):
+    monkeypatch.setattr(
+        "book_builder.cli.resolve_paths",
+        Mock(side_effect=exception),
+    )
+
+    exit_code = main([str(tmp_path / "Books" / "MyBook")])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == ExitCode.FAILURE
+    assert f"[ERROR] Unable to resolve build paths: {exception}" in captured.out
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        OSError("Unable to inspect assets."),
+        ValueError("Invalid book configuration."),
+    ],
+)
+def test_main_handles_pre_validation_exception(
+    tmp_path,
+    capsys,
+    monkeypatch,
+    mock_book_workflow,
+    exception,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+
+    monkeypatch.setattr(
+        "book_builder.cli.validate_book",
+        Mock(side_effect=exception),
+    )
+
+    mock_render = Mock()
+
+    monkeypatch.setattr(
+        "book_builder.cli.render_interior",
+        mock_render,
+    )
+
+    exit_code = main([str(book_dir)])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == ExitCode.FAILURE
+    assert f"[ERROR] Unable to validate book: {exception}" in captured.out
+
+    mock_render.assert_not_called()
+
+    assert not (book_dir / "output").exists()
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        OSError("Unable to read generated PDF."),
+        ValueError("Invalid PDF structure."),
+    ],
+)
+def test_main_handles_post_validation_exception(
+    tmp_path,
+    capsys,
+    monkeypatch,
+    mock_book_workflow,
+    exception,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    output_path.parent.mkdir(parents=True)
+    output_path.write_bytes(b"Original PDF data")
+
+    monkeypatch.setattr(
+        "book_builder.cli.validate_generated_pdf",
+        Mock(side_effect=exception),
+    )
+
+    exit_code = main([str(book_dir), "--overwrite"])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == ExitCode.FAILURE
+
+    assert f"[ERROR] Unable to validate generated PDF: {exception}" in captured.out
+
+    assert output_path.read_bytes() == b"Original PDF data"
+    assert not list(output_path.parent.glob(".book-builder-*"))
+    assert "BUILD SUCCESSFUL" not in captured.out
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "resolve_paths",
+        "load_book",
+        "validate_book",
+        "render_interior",
+        "validate_generated_pdf",
+        "publish_pdf",
+    ],
+)
+def test_main_handles_keyboard_interrupt(
+    tmp_path,
+    capsys,
+    monkeypatch,
+    mock_book_workflow,
+    target,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    output_path.parent.mkdir(parents=True)
+    output_path.write_bytes(b"Original PDF data")
+
+    monkeypatch.setattr(
+        f"book_builder.cli.{target}",
+        Mock(side_effect=KeyboardInterrupt),
+    )
+
+    exit_code = main([str(book_dir), "--overwrite"])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == ExitCode.INTERRUPTED
+    assert "[WARNING] Build interrupted by user." in captured.out
+    assert "BUILD SUCCESSFUL" not in captured.out
+
+    assert output_path.read_bytes() == b"Original PDF data"
+    assert not list(output_path.parent.glob(".book-builder-*"))
+
+
+def test_main_cleans_up_after_partial_render_interrupt(
+    tmp_path,
+    capsys,
+    monkeypatch,
+    mock_book_workflow,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    def interrupted_render(**kwargs):
+        temporary_path = kwargs["output_path"]
+
+        temporary_path.write_bytes(b"Partial PDF data")
+        kwargs["on_page_complete"](1)
+
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        "book_builder.cli.render_interior",
+        interrupted_render,
+    )
+
+    exit_code = main([str(book_dir)])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == ExitCode.INTERRUPTED
+    assert "[WARNING] Build interrupted by user." in captured.out
+
+    assert not output_path.exists()
+    assert not list(output_path.parent.glob(".book-builder-*"))
+
+
+def test_main_does_not_suppress_unexpected_exceptions(
+    tmp_path,
+    monkeypatch,
+    mock_book_workflow,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    monkeypatch.setattr(
+        "book_builder.cli.render_interior",
+        Mock(side_effect=TypeError("Unexpected programming error.")),
+    )
+
+    with pytest.raises(
+        TypeError,
+        match="Unexpected programming error.",
+    ):
+        main([str(book_dir)])
+
+    assert not output_path.exists()
     assert not list(output_path.parent.glob(".book-builder-*"))
