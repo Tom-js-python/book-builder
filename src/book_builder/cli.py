@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
+from book_builder.book import load_book
+from book_builder.terminal import Terminal
+from book_builder.validation import validate_book
+
 
 @dataclass(frozen=True)
 class BuildPaths:
@@ -57,6 +61,12 @@ def create_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--no-color",
+        action="store_true",
+        help="Disable ANSI colour output.",
+    )
+
+    parser.add_argument(
         "--version",
         action="version",
         version=f"%(prog)s {version('book-builder')}",
@@ -90,7 +100,7 @@ def resolve_paths(
     )
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(argv: Sequence[str] | None = None) -> int:
     """Run the Book Builder command-line application."""
     parser = create_parser()
     args = parser.parse_args(argv)
@@ -101,8 +111,46 @@ def main(argv: Sequence[str] | None = None) -> None:
         output_path=args.output,
     )
 
-    print("BOOK BUILDER")
-    print()
-    print(f"Book directory:  {paths.book_dir}")
-    print(f"Fonts directory: {paths.fonts_dir}")
-    print(f"Output PDF:      {paths.output_path}")
+    terminal = Terminal(no_color=args.no_color)
+
+    terminal.application_header(version("book-builder"))
+
+    terminal.write(f"Book directory:  {paths.book_dir}")
+    terminal.write(f"Fonts directory: {paths.fonts_dir}")
+    terminal.write(f"Output PDF:      {paths.output_path}")
+    terminal.write()
+
+    try:
+        book = load_book(paths.book_dir)
+    except (OSError, ValueError) as exc:
+        terminal.error(f"Unable to load book: {exc}")
+        return 1
+
+    terminal.book_summary(book.metadata)
+
+    terminal.section(
+        1,
+        4,
+        "Validating book",
+    )
+
+    result = validate_book(
+        book=book,
+        book_dir=paths.book_dir,
+        fonts_dir=paths.fonts_dir,
+    )
+
+    terminal.validation_report(
+        result,
+        success_message="Pre-generation validation passed.",
+        failure_message="Pre-generation validation failed.",
+    )
+
+    terminal.separator()
+
+    if not result.is_valid:
+        return 1
+
+    terminal.write("Book validated successfully.")
+
+    return 0

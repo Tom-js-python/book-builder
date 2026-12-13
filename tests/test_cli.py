@@ -1,6 +1,7 @@
 from dataclasses import FrozenInstanceError
 from importlib.metadata import version
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -10,6 +11,54 @@ from book_builder.cli import (
     main,
     resolve_paths,
 )
+from book_builder.models import (
+    Book,
+    BookMetadata,
+    IllustrationFormat,
+    TrimSize,
+)
+from book_builder.validation import ValidationResult
+
+
+@pytest.fixture
+def mock_book_workflow(monkeypatch):
+    """Provide fictional book data and mocked validation."""
+    metadata = BookMetadata.model_construct(
+        main_title="The Enchanted Forest",
+        subtitle="A Story and Colouring Book",
+        author="Example Author",
+        format="Paperback",
+        trim_size=TrimSize(
+            width=8.5,
+            height=11,
+        ),
+        interior_ink="Black and White",
+        bleed=False,
+        total_page_count=8,
+        story_page_count=3,
+        interior_font="Nunito",
+        illustration_format=IllustrationFormat.SVG,
+        illustration_printing="Single-Sided",
+    )
+
+    book = Book.model_construct(metadata=metadata)
+
+    result = ValidationResult()
+
+    mock_load = Mock(return_value=book)
+    mock_validate = Mock(return_value=result)
+
+    monkeypatch.setattr(
+        "book_builder.cli.load_book",
+        mock_load,
+    )
+
+    monkeypatch.setattr(
+        "book_builder.cli.validate_book",
+        mock_validate,
+    )
+
+    return book, result, mock_load, mock_validate
 
 
 def test_create_parser_program_name():
@@ -92,6 +141,7 @@ def test_parse_help(argument, capsys):
     assert "usage:" in captured.out
     assert "book-builder" in captured.out
     assert "book_dir" in captured.out
+    assert "--no-color" in captured.out
     assert "--fonts-dir" in captured.out
     assert "--output" in captured.out
     assert "--version" in captured.out
@@ -313,13 +363,20 @@ def test_build_paths_is_immutable(tmp_path):
         paths.book_dir = tmp_path / "AnotherBook"
 
 
-def test_main_with_default_paths(tmp_path, capsys):
+def test_main_with_default_paths(
+    tmp_path,
+    capsys,
+    mock_book_workflow,
+):
+    book, _, mock_load, mock_validate = mock_book_workflow
+
     book_dir = tmp_path / "Books" / "MyBook"
 
-    main([str(book_dir)])
+    exit_code = main([str(book_dir)])
 
     captured = capsys.readouterr()
 
+    assert exit_code == 0
     assert "BOOK BUILDER" in captured.out
 
     assert f"Book directory:  {book_dir.resolve()}" in captured.out
@@ -330,15 +387,35 @@ def test_main_with_default_paths(tmp_path, capsys):
 
     assert f"Output PDF:      {expected_output}" in captured.out
 
+    assert "The Enchanted Forest" in captured.out
+    assert "[1/4] VALIDATING BOOK" in captured.out
+
+    assert "[OK] Pre-generation validation passed." in captured.out
+
+    assert "Book validated successfully." in captured.out
     assert captured.err == ""
 
+    mock_load.assert_called_once_with(book_dir.resolve())
 
-def test_main_with_explicit_paths(tmp_path, capsys):
+    mock_validate.assert_called_once_with(
+        book=book,
+        book_dir=book_dir.resolve(),
+        fonts_dir=tmp_path.resolve() / "fonts",
+    )
+
+
+def test_main_with_explicit_paths(
+    tmp_path,
+    capsys,
+    mock_book_workflow,
+):
+    book, _, mock_load, mock_validate = mock_book_workflow
+
     book_dir = tmp_path / "Books" / "MyBook"
     fonts_dir = tmp_path / "CustomFonts"
     output_path = tmp_path / "Exports" / "custom.pdf"
 
-    main(
+    exit_code = main(
         [
             str(book_dir),
             "--fonts-dir",
@@ -350,6 +427,8 @@ def test_main_with_explicit_paths(tmp_path, capsys):
 
     captured = capsys.readouterr()
 
+    assert exit_code == 0
+
     assert f"Book directory:  {book_dir.resolve()}" in captured.out
 
     assert f"Fonts directory: {fonts_dir.resolve()}" in captured.out
@@ -357,6 +436,14 @@ def test_main_with_explicit_paths(tmp_path, capsys):
     assert f"Output PDF:      {output_path.resolve()}" in captured.out
 
     assert captured.err == ""
+
+    mock_load.assert_called_once_with(book_dir.resolve())
+
+    mock_validate.assert_called_once_with(
+        book=book,
+        book_dir=book_dir.resolve(),
+        fonts_dir=fonts_dir.resolve(),
+    )
 
 
 def test_main_with_help(capsys):
@@ -381,3 +468,141 @@ def test_main_without_arguments(capsys):
 
     assert captured.out == ""
     assert "required" in captured.err
+
+
+def test_parse_color_enabled_by_default():
+    parser = create_parser()
+
+    args = parser.parse_args(["../Books/MyBook"])
+
+    assert args.no_color is False
+
+
+def test_parse_no_color_argument():
+    parser = create_parser()
+
+    args = parser.parse_args(["../Books/MyBook", "--no-color"])
+
+    assert args.no_color is True
+
+
+def test_main_with_validation_warning(
+    tmp_path,
+    capsys,
+    mock_book_workflow,
+):
+    _, result, _, _ = mock_book_workflow
+
+    result.add_warning("ISBN not yet assigned.")
+
+    exit_code = main([str(tmp_path / "Books" / "MyBook")])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+
+    assert "[WARNING] ISBN not yet assigned." in captured.out
+
+    assert "[OK] Pre-generation validation passed." in captured.out
+
+    assert "Errors: 0" in captured.out
+    assert "Warnings: 1" in captured.out
+    assert "Book validated successfully." in captured.out
+
+
+def test_main_with_validation_error(
+    tmp_path,
+    capsys,
+    mock_book_workflow,
+):
+    _, result, _, _ = mock_book_workflow
+
+    result.add_error("Missing story illustration.")
+    result.add_warning("ISBN not yet assigned.")
+
+    exit_code = main([str(tmp_path / "Books" / "MyBook")])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+
+    assert "[ERROR] Missing story illustration." in captured.out
+
+    assert "[ERROR] Pre-generation validation failed." in captured.out
+
+    assert "Errors: 1" in captured.out
+    assert "Warnings: 1" in captured.out
+
+    assert "Book validated successfully." not in captured.out
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        FileNotFoundError("Missing metadata file."),
+        PermissionError("Permission denied."),
+        ValueError("Invalid book metadata."),
+    ],
+)
+def test_main_with_book_loading_failure(
+    tmp_path,
+    capsys,
+    mock_book_workflow,
+    exception,
+):
+    _, _, mock_load, mock_validate = mock_book_workflow
+
+    mock_load.side_effect = exception
+
+    exit_code = main([str(tmp_path / "Books" / "MyBook")])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+
+    assert f"[ERROR] Unable to load book: {exception}" in captured.out
+
+    assert "[1/4] VALIDATING BOOK" not in captured.out
+
+    mock_validate.assert_not_called()
+
+
+@pytest.mark.parametrize("no_color", [False, True])
+def test_main_passes_color_option_to_terminal(
+    tmp_path,
+    monkeypatch,
+    mock_book_workflow,
+    no_color,
+):
+    mock_terminal = Mock()
+    mock_terminal_class = Mock(return_value=mock_terminal)
+
+    monkeypatch.setattr(
+        "book_builder.cli.Terminal",
+        mock_terminal_class,
+    )
+
+    arguments = [str(tmp_path / "Books" / "MyBook")]
+
+    if no_color:
+        arguments.append("--no-color")
+
+    exit_code = main(arguments)
+
+    assert exit_code == 0
+
+    mock_terminal_class.assert_called_once_with(no_color=no_color)
+
+
+def test_main_does_not_generate_pdf(
+    tmp_path,
+    mock_book_workflow,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    exit_code = main([str(book_dir)])
+
+    assert exit_code == 0
+    assert not output_path.exists()
+    assert not output_path.parent.exists()
