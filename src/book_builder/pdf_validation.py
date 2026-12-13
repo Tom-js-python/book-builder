@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from math import isclose
 from pathlib import Path
 
@@ -6,6 +7,11 @@ from pypdf.errors import PdfReadError
 from pypdf.generic import DictionaryObject, StreamObject
 
 from book_builder.geometry import PageGeometry
+from book_builder.image_processing import (
+    ArtworkDiagnostic,
+    ImageDiagnostic,
+    SvgDiagnostic,
+)
 from book_builder.models import Book
 from book_builder.validation import (
     ValidationResult,
@@ -13,6 +19,8 @@ from book_builder.validation import (
 )
 
 PAGE_DIMENSION_TOLERANCE = 0.01
+
+MINIMUM_RASTER_PPI = 300.0
 
 PDF_TEXT_SHOWING_OPERATORS = frozenset(
     {
@@ -277,9 +285,69 @@ def validate_pdf_fonts(
                 )
 
 
+def validate_pdf_artwork(
+    reader: PdfReader,
+    diagnostics: Sequence[ArtworkDiagnostic],
+    result: ValidationResult,
+) -> None:
+    """Validate artwork quality and consistency with the generated PDF."""
+    page_count = len(reader.pages)
+
+    for diagnostic in diagnostics:
+        page_number = diagnostic.page_number
+        filename = diagnostic.path.name
+
+        if not 1 <= page_number <= page_count:
+            result.add_error(
+                f"Artwork {filename} refers to invalid PDF page "
+                f"{page_number}; the PDF contains {page_count} pages."
+            )
+            continue
+
+        page = reader.pages[page_number - 1]
+
+        if isinstance(diagnostic, ImageDiagnostic):
+            minimum_ppi = diagnostic.resolution.minimum_ppi
+
+            if minimum_ppi < MINIMUM_RASTER_PPI:
+                result.add_warning(
+                    f"Raster artwork {filename} on PDF page "
+                    f"{page_number} has an effective resolution of "
+                    f"{minimum_ppi:.1f} PPI, below the recommended "
+                    f"{MINIMUM_RASTER_PPI:.0f} PPI."
+                )
+
+            if len(page.images) == 0:
+                result.add_error(
+                    f"Raster artwork {filename} was recorded on PDF "
+                    f"page {page_number}, but the page contains "
+                    "no raster images."
+                )
+
+        elif isinstance(diagnostic, SvgDiagnostic):
+            if diagnostic.contains_image_elements:
+                result.add_warning(
+                    f"SVG artwork {filename} on PDF page "
+                    f"{page_number} contains image elements."
+                )
+
+            if len(page.images) > 0:
+                result.add_warning(
+                    f"PDF page {page_number} containing SVG artwork "
+                    f"{filename} also contains raster images."
+                )
+
+        else:
+            result.add_error(
+                f"Unsupported artwork diagnostic type: {type(diagnostic).__name__}."
+            )
+
+
 def validate_generated_pdf(
     pdf_path: Path,
     book: Book,
+    *,
+    artwork_diagnostics: Sequence[ArtworkDiagnostic] = (),
 ) -> ValidationResult:
     """Validate a generated interior PDF."""
     result = ValidationResult()
@@ -301,6 +369,11 @@ def validate_generated_pdf(
             validate_pdf_metadata(reader, book, result)
             validate_pdf_blank_pages(reader, book, result)
             validate_pdf_fonts(reader, result)
+            validate_pdf_artwork(
+                reader,
+                artwork_diagnostics,
+                result,
+            )
 
     except (OSError, PdfReadError) as exc:
         result.add_error(f"Unable to read generated PDF: {exc}")

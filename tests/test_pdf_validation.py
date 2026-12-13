@@ -18,6 +18,13 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
+from book_builder.image_processing import (
+    ArtworkDiagnostic,
+    ImageDiagnostic,
+    ImagePlacement,
+    ImageResolution,
+    SvgDiagnostic,
+)
 from book_builder.manuscript import load_manuscript
 from book_builder.metadata import load_metadata
 from book_builder.models import Book, SupportingContent
@@ -27,6 +34,7 @@ from book_builder.pdf_validation import (
     is_font_embedded,
     is_pdf_page_blank,
     validate_generated_pdf,
+    validate_pdf_artwork,
     validate_pdf_blank_pages,
     validate_pdf_fonts,
     validate_pdf_metadata,
@@ -81,11 +89,15 @@ def create_pdf(tmp_path, embedded_font):
         author="Example Author",
         blank_pages=None,
         font_name=None,
+        raster_pages=None,
     ):
         path = tmp_path / "interior.pdf"
 
         if blank_pages is None:
             blank_pages = set(range(4, page_count + 1, 2))
+
+        if raster_pages is None:
+            raster_pages = set()
 
         if font_name is None:
             font_name = embedded_font
@@ -112,6 +124,16 @@ def create_pdf(tmp_path, embedded_font):
                     36,
                     f"Example page {page_number}",
                 )
+
+            if page_number in raster_pages:
+                with Image.new("RGB", (600, 600), "black") as image:
+                    canvas.drawImage(
+                        ImageReader(image),
+                        100,
+                        100,
+                        width=144,
+                        height=144,
+                    )
 
             canvas.showPage()
 
@@ -141,6 +163,60 @@ def create_content_stream_pdf(tmp_path):
             writer.write(pdf_file)
 
         return path
+
+    return create
+
+
+@pytest.fixture
+def create_image_diagnostic():
+    """Create a raster artwork diagnostic for testing."""
+
+    def create(
+        *,
+        page_number=3,
+        horizontal_ppi=300.0,
+        vertical_ppi=300.0,
+    ):
+        return ImageDiagnostic(
+            path=Path("Image01.png"),
+            page_number=page_number,
+            placement=ImagePlacement(
+                x=100,
+                y=100,
+                width=144,
+                height=144,
+            ),
+            pixel_width=round(horizontal_ppi * 2),
+            pixel_height=round(vertical_ppi * 2),
+            resolution=ImageResolution(
+                horizontal_ppi=horizontal_ppi,
+                vertical_ppi=vertical_ppi,
+            ),
+        )
+
+    return create
+
+
+@pytest.fixture
+def create_svg_diagnostic():
+    """Create an SVG artwork diagnostic for testing."""
+
+    def create(
+        *,
+        page_number=3,
+        contains_image_elements=False,
+    ):
+        return SvgDiagnostic(
+            path=Path("Image01.svg"),
+            page_number=page_number,
+            placement=ImagePlacement(
+                x=100,
+                y=100,
+                width=144,
+                height=144,
+            ),
+            contains_image_elements=contains_image_elements,
+        )
 
     return create
 
@@ -1384,4 +1460,446 @@ def test_validate_generated_pdf_with_font_and_blank_page_errors(
     assert [issue.message for issue in result.errors[1:]] == [
         f"Font /Helvetica used on PDF page {page_number} is not embedded."
         for page_number in (1, 2, 3, 5, 6, 7)
+    ]
+
+
+@pytest.mark.parametrize("ppi", [300.0, 450.0, 600.0])
+def test_validate_pdf_artwork_with_sufficient_resolution(
+    create_pdf,
+    create_image_diagnostic,
+    ppi,
+):
+    reader = PdfReader(create_pdf(raster_pages={3}))
+
+    diagnostic = create_image_diagnostic(
+        horizontal_ppi=ppi,
+        vertical_ppi=ppi,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert result.is_valid
+    assert result.issues == []
+
+
+@pytest.mark.parametrize(
+    ("horizontal_ppi", "vertical_ppi", "expected_ppi"),
+    [
+        (150.0, 150.0, 150.0),
+        (248.3, 248.3, 248.3),
+        (200.0, 400.0, 200.0),
+        (400.0, 200.0, 200.0),
+        (299.5, 300.0, 299.5),
+    ],
+)
+def test_validate_pdf_artwork_with_insufficient_resolution(
+    create_pdf,
+    create_image_diagnostic,
+    horizontal_ppi,
+    vertical_ppi,
+    expected_ppi,
+):
+    reader = PdfReader(create_pdf(raster_pages={3}))
+
+    diagnostic = create_image_diagnostic(
+        horizontal_ppi=horizontal_ppi,
+        vertical_ppi=vertical_ppi,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert result.is_valid
+    assert result.errors == []
+    assert len(result.warnings) == 1
+
+    assert result.warnings[0].message == (
+        "Raster artwork Image01.png on PDF page 3 has an "
+        f"effective resolution of {expected_ppi:.1f} PPI, "
+        "below the recommended 300 PPI."
+    )
+
+
+def test_validate_pdf_artwork_with_missing_raster_image(
+    create_pdf,
+    create_image_diagnostic,
+):
+    reader = PdfReader(create_pdf())
+    diagnostic = create_image_diagnostic()
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        "Raster artwork Image01.png was recorded on PDF "
+        "page 3, but the page contains no raster images."
+    )
+
+
+def test_validate_pdf_artwork_with_missing_low_resolution_image(
+    create_pdf,
+    create_image_diagnostic,
+):
+    reader = PdfReader(create_pdf())
+
+    diagnostic = create_image_diagnostic(
+        horizontal_ppi=150.0,
+        vertical_ppi=150.0,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert len(result.warnings) == 1
+
+
+def test_validate_pdf_artwork_with_vector_illustration(
+    tmp_path,
+    create_svg_diagnostic,
+):
+    path = tmp_path / "vector.pdf"
+
+    canvas = Canvas(str(path), pagesize=(612, 792))
+
+    canvas.circle(200, 200, 100, stroke=1, fill=0)
+    canvas.showPage()
+    canvas.save()
+
+    reader = PdfReader(path)
+
+    diagnostic = create_svg_diagnostic(page_number=1)
+    result = ValidationResult()
+
+    assert len(reader.pages[0].images) == 0
+    assert not is_pdf_page_blank(reader.pages[0])
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert result.is_valid
+    assert result.issues == []
+
+
+def test_validate_pdf_artwork_with_unexpected_raster_image(
+    create_pdf,
+    create_svg_diagnostic,
+):
+    reader = PdfReader(create_pdf(raster_pages={3}))
+
+    diagnostic = create_svg_diagnostic(
+        contains_image_elements=False,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert result.is_valid
+    assert result.errors == []
+    assert len(result.warnings) == 1
+
+    assert result.warnings[0].message == (
+        "PDF page 3 containing SVG artwork Image01.svg also contains raster images."
+    )
+
+
+def test_validate_pdf_artwork_with_svg_image_elements(
+    create_pdf,
+    create_svg_diagnostic,
+):
+    reader = PdfReader(create_pdf())
+
+    diagnostic = create_svg_diagnostic(
+        contains_image_elements=True,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert result.is_valid
+    assert result.errors == []
+    assert len(result.warnings) == 1
+
+    assert result.warnings[0].message == (
+        "SVG artwork Image01.svg on PDF page 3 contains image elements."
+    )
+
+
+def test_validate_pdf_artwork_with_svg_and_pdf_images(
+    create_pdf,
+    create_svg_diagnostic,
+):
+    reader = PdfReader(create_pdf(raster_pages={3}))
+
+    diagnostic = create_svg_diagnostic(
+        contains_image_elements=True,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert result.is_valid
+    assert result.errors == []
+
+    assert [issue.message for issue in result.warnings] == [
+        "SVG artwork Image01.svg on PDF page 3 contains image elements.",
+        "PDF page 3 containing SVG artwork Image01.svg also contains raster images.",
+    ]
+
+
+@pytest.mark.parametrize("page_number", [-1, 0, 9, 100])
+def test_validate_pdf_artwork_with_invalid_page_number(
+    create_pdf,
+    create_image_diagnostic,
+    page_number,
+):
+    reader = PdfReader(create_pdf())
+
+    diagnostic = create_image_diagnostic(
+        page_number=page_number,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        f"Artwork Image01.png refers to invalid PDF page "
+        f"{page_number}; the PDF contains 8 pages."
+    )
+
+
+@pytest.mark.parametrize("page_number", [1, 8])
+def test_validate_pdf_artwork_with_boundary_page_number(
+    create_pdf,
+    create_image_diagnostic,
+    page_number,
+):
+    reader = PdfReader(create_pdf(raster_pages={page_number}))
+
+    diagnostic = create_image_diagnostic(
+        page_number=page_number,
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert result.is_valid
+    assert result.issues == []
+
+
+def test_validate_pdf_artwork_with_unsupported_diagnostic(
+    create_pdf,
+):
+    reader = PdfReader(create_pdf())
+
+    diagnostic = ArtworkDiagnostic(
+        path=Path("Image01"),
+        page_number=3,
+        placement=ImagePlacement(
+            x=100,
+            y=100,
+            width=144,
+            height=144,
+        ),
+    )
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [diagnostic], result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        "Unsupported artwork diagnostic type: ArtworkDiagnostic."
+    )
+
+
+def test_validate_pdf_artwork_without_diagnostics(create_pdf):
+    reader = PdfReader(create_pdf())
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, [], result)
+
+    assert result.is_valid
+    assert result.issues == []
+
+
+def test_validate_pdf_artwork_with_multiple_diagnostics(
+    create_pdf,
+    create_image_diagnostic,
+    create_svg_diagnostic,
+):
+    reader = PdfReader(create_pdf(raster_pages={3, 5}))
+
+    diagnostics = [
+        create_image_diagnostic(page_number=3),
+        create_svg_diagnostic(page_number=5),
+        create_image_diagnostic(page_number=7),
+        create_svg_diagnostic(page_number=9),
+    ]
+
+    result = ValidationResult()
+
+    validate_pdf_artwork(reader, diagnostics, result)
+
+    assert not result.is_valid
+    assert len(result.errors) == 2
+    assert len(result.warnings) == 1
+
+    assert [issue.message for issue in result.errors] == [
+        "Raster artwork Image01.png was recorded on PDF "
+        "page 7, but the page contains no raster images.",
+        "Artwork Image01.svg refers to invalid PDF page 9; the PDF contains 8 pages.",
+    ]
+
+    assert result.warnings[0].message == (
+        "PDF page 5 containing SVG artwork Image01.svg also contains raster images."
+    )
+
+
+def test_validate_generated_pdf_with_valid_artwork(
+    book,
+    create_pdf,
+    create_image_diagnostic,
+):
+    path = create_pdf(raster_pages={3})
+
+    diagnostics = [
+        create_image_diagnostic(page_number=3),
+    ]
+
+    result = validate_generated_pdf(
+        path,
+        book,
+        artwork_diagnostics=diagnostics,
+    )
+
+    assert result.is_valid
+    assert result.issues == []
+
+
+def test_validate_generated_pdf_with_artwork_warning(
+    book,
+    create_pdf,
+    create_image_diagnostic,
+):
+    path = create_pdf(raster_pages={3})
+
+    diagnostics = [
+        create_image_diagnostic(
+            horizontal_ppi=248.3,
+            vertical_ppi=248.3,
+        ),
+    ]
+
+    result = validate_generated_pdf(
+        path,
+        book,
+        artwork_diagnostics=diagnostics,
+    )
+
+    assert result.is_valid
+    assert result.errors == []
+    assert len(result.warnings) == 1
+
+    assert result.warnings[0].message == (
+        "Raster artwork Image01.png on PDF page 3 has an "
+        "effective resolution of 248.3 PPI, "
+        "below the recommended 300 PPI."
+    )
+
+
+def test_validate_generated_pdf_with_artwork_error(
+    book,
+    create_pdf,
+    create_image_diagnostic,
+):
+    path = create_pdf()
+
+    diagnostics = [
+        create_image_diagnostic(),
+    ]
+
+    result = validate_generated_pdf(
+        path,
+        book,
+        artwork_diagnostics=diagnostics,
+    )
+
+    assert not result.is_valid
+    assert len(result.errors) == 1
+    assert result.warnings == []
+
+    assert result.errors[0].message == (
+        "Raster artwork Image01.png was recorded on PDF "
+        "page 3, but the page contains no raster images."
+    )
+
+
+def test_validate_generated_pdf_with_combined_artwork_issues(
+    book,
+    create_pdf,
+    create_image_diagnostic,
+    create_svg_diagnostic,
+):
+    path = create_pdf(
+        title="Incorrect Title",
+        blank_pages={4, 8},
+        raster_pages={3, 5},
+    )
+
+    diagnostics = [
+        create_image_diagnostic(
+            page_number=3,
+            horizontal_ppi=150.0,
+            vertical_ppi=150.0,
+        ),
+        create_svg_diagnostic(page_number=5),
+        create_image_diagnostic(page_number=7),
+    ]
+
+    result = validate_generated_pdf(
+        path,
+        book,
+        artwork_diagnostics=diagnostics,
+    )
+
+    assert not result.is_valid
+    assert len(result.errors) == 2
+    assert len(result.warnings) == 3
+    assert len(result.issues) == 5
+
+    assert [issue.message for issue in result.errors] == [
+        "PDF page 6 must be blank for single-sided illustration printing.",
+        "Raster artwork Image01.png was recorded on PDF "
+        "page 7, but the page contains no raster images.",
+    ]
+
+    assert [issue.message for issue in result.warnings] == [
+        "PDF title does not match book metadata: "
+        "expected 'The Enchanted Forest', "
+        "found 'Incorrect Title'.",
+        "Raster artwork Image01.png on PDF page 3 has an "
+        "effective resolution of 150.0 PPI, "
+        "below the recommended 300 PPI.",
+        "PDF page 5 containing SVG artwork Image01.svg also contains raster images.",
     ]
