@@ -835,9 +835,9 @@ def test_generation_summary(tmp_path):
     )
 
     assert stream.getvalue() == (
-        "[OK] Interior PDF saved.\n"
+        "[OK] Temporary interior PDF saved.\n"
         "\n"
-        f"File:             {output_path}\n"
+        f"{'Temporary file:':<18}{output_path}\n"
         "File size:        2.00 MiB\n"
         "Generation time:  3.46 seconds\n"
     )
@@ -857,7 +857,7 @@ def test_colored_generation_summary(
 
     output = interactive_stream.getvalue()
 
-    assert "\033[32m[OK] Interior PDF saved.\033[0m" in output
+    assert "\033[32m[OK] Temporary interior PDF saved.\033[0m" in output
 
     assert "\033[2mFile size:        \033[0m1.00 MiB" in output
 
@@ -1295,7 +1295,7 @@ def test_build_summary_with_errors(
 
     assert "[ERROR] Build completed with validation errors." in output
 
-    assert "The generated PDF should not be used for publication." in output
+    assert "The generated PDF was not published." in output
 
     assert "BUILD SUCCESSFUL" not in output
 

@@ -453,7 +453,7 @@ def test_main_with_default_paths(
 
     assert "[OK] Pre-generation validation passed." in captured.out
 
-    assert "[OK] Interior PDF saved." in captured.out
+    assert "[OK] Temporary interior PDF saved." in captured.out
     assert "[2/4] GENERATING INTERIOR" in captured.out
     assert "[3/4] ARTWORK QUALITY REPORT" in captured.out
     assert "[4/4] VALIDATING GENERATED PDF" in captured.out
@@ -577,7 +577,7 @@ def test_main_with_validation_warning(
 
     assert "Errors: 0" in captured.out
     assert "Warnings: 1" in captured.out
-    assert "[OK] Interior PDF saved." in captured.out
+    assert "[OK] Temporary interior PDF saved." in captured.out
     assert "[2/4] GENERATING INTERIOR" in captured.out
 
 
@@ -604,7 +604,7 @@ def test_main_with_validation_error(
     assert "Errors: 1" in captured.out
     assert "Warnings: 1" in captured.out
 
-    assert "[OK] Interior PDF saved." not in captured.out
+    assert "[OK] Temporary interior PDF saved." not in captured.out
     assert "[2/4] GENERATING INTERIOR" not in captured.out
 
 
@@ -738,7 +738,7 @@ def test_main_overwrites_existing_output_when_requested(
     captured = capsys.readouterr()
 
     assert exit_code == 0
-    assert "[OK] Interior PDF saved." in captured.out
+    assert "[OK] Temporary interior PDF saved." in captured.out
 
     assert output_path.read_bytes() == b"Example PDF data"
 
@@ -819,7 +819,11 @@ def test_main_rendering_workflow(
 
         assert kwargs["fonts_dir"] == (tmp_path.resolve() / "fonts")
 
-        assert kwargs["output_path"] == output_path.resolve()
+        temporary_path = kwargs["output_path"]
+
+        assert temporary_path != output_path.resolve()
+        assert temporary_path.name == output_path.name
+        assert temporary_path.parent.parent == output_path.parent.resolve()
 
         image_callback = kwargs["on_image_placed"]
 
@@ -832,11 +836,9 @@ def test_main_rendering_workflow(
         for page_number in range(1, 9):
             page_callback(page_number)
 
-        output_path.parent.mkdir(parents=True)
+        temporary_path.write_bytes(b"x" * (2 * 1024**2))
 
-        output_path.write_bytes(b"x" * (2 * 1024**2))
-
-        return output_path
+        return temporary_path
 
     mock_render = Mock(side_effect=render)
 
@@ -862,14 +864,14 @@ def test_main_rendering_workflow(
     assert "Pages completed: 8/8 (100%)" in captured.out
 
     assert "All pages generated. Saving PDF..." in captured.out
-    assert "[OK] Interior PDF saved." in captured.out
+    assert "[OK] Temporary interior PDF saved." in captured.out
 
     assert "File size:        2.00 MiB" in captured.out
     assert "Generation time:  2.50 seconds" in captured.out
 
     assert captured.out.index(
         "All pages generated. Saving PDF..."
-    ) < captured.out.index("[OK] Interior PDF saved.")
+    ) < captured.out.index("[OK] Temporary interior PDF saved.")
 
 
 @pytest.mark.parametrize(
@@ -901,7 +903,7 @@ def test_main_with_rendering_failure(
 
     assert f"[ERROR] Unable to generate interior PDF: {exception}" in captured.out
 
-    assert "[OK] Interior PDF saved." not in captured.out
+    assert "[OK] Temporary interior PDF saved." not in captured.out
 
     mock_render.assert_called_once()
 
@@ -932,7 +934,7 @@ def test_main_with_failure_after_final_page(
 
     assert "Unable to finalize PDF." in captured.out
 
-    assert "[OK] Interior PDF saved." not in captured.out
+    assert "[OK] Temporary interior PDF saved." not in captured.out
 
 
 def test_main_with_missing_generated_file(
@@ -955,7 +957,7 @@ def test_main_with_missing_generated_file(
     assert exit_code == 1
 
     assert "Unable to generate interior PDF:" in captured.out
-    assert "[OK] Interior PDF saved." not in captured.out
+    assert "[OK] Temporary interior PDF saved." not in captured.out
 
 
 def test_main_passes_artwork_diagnostics_to_validation(
@@ -1028,8 +1030,22 @@ def test_main_passes_artwork_diagnostics_to_validation(
 
     assert exit_code == 0
 
+    mock_validate.assert_called_once()
+
+    output_path = book_dir.resolve() / "output" / "interior.pdf"
+    temporary_path = mock_validate.call_args.kwargs["pdf_path"]
+
+    assert temporary_path != output_path
+    assert temporary_path.name == output_path.name
+    assert temporary_path.parent.parent == output_path.parent
+
+    assert not temporary_path.exists()
+    assert not temporary_path.parent.exists()
+
+    assert output_path.is_file()
+
     mock_validate.assert_called_once_with(
-        pdf_path=book_dir.resolve() / "output" / "interior.pdf",
+        pdf_path=temporary_path,
         book=book,
         artwork_diagnostics=[
             svg_diagnostic,
@@ -1113,13 +1129,166 @@ def test_main_reports_build_stages_in_order(
     expected_messages = [
         "[1/4] VALIDATING BOOK",
         "[2/4] GENERATING INTERIOR",
-        "[OK] Interior PDF saved.",
+        "[OK] Temporary interior PDF saved.",
         "[3/4] ARTWORK QUALITY REPORT",
         "[4/4] VALIDATING GENERATED PDF",
         "[OK] Post-generation validation passed.",
+        "[OK] Validated interior PDF published.",
         "BUILD SUCCESSFUL",
     ]
 
     positions = [captured.out.index(message) for message in expected_messages]
 
     assert positions == sorted(positions)
+
+
+def test_main_preserves_existing_pdf_after_validation_failure(
+    tmp_path,
+    capsys,
+    mock_post_validation,
+):
+    result, _ = mock_post_validation
+
+    result.add_error("Incorrect PDF page count.")
+
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    output_path.parent.mkdir(parents=True)
+    output_path.write_bytes(b"Previously validated PDF")
+
+    exit_code = main([str(book_dir), "--overwrite"])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+
+    assert output_path.read_bytes() == b"Previously validated PDF"
+
+    assert "BUILD FAILED" in captured.out
+    assert "The generated PDF was not published." in captured.out
+
+    assert "[OK] Validated interior PDF published." not in captured.out
+
+    assert not list(output_path.parent.glob(".book-builder-*"))
+
+
+def test_main_preserves_existing_pdf_after_rendering_failure(
+    tmp_path,
+    monkeypatch,
+    capsys,
+    mock_book_workflow,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    output_path.parent.mkdir(parents=True)
+    output_path.write_bytes(b"Previously validated PDF")
+
+    def failed_render(**kwargs):
+        kwargs["output_path"].write_bytes(b"Partially generated PDF")
+
+        kwargs["on_page_complete"](1)
+
+        raise OSError("Rendering failed.")
+
+    monkeypatch.setattr(
+        "book_builder.cli.render_interior",
+        failed_render,
+    )
+
+    exit_code = main([str(book_dir), "--overwrite"])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+
+    assert output_path.read_bytes() == b"Previously validated PDF"
+
+    assert "[ERROR] Unable to generate interior PDF:" in captured.out
+
+    assert not list(output_path.parent.glob(".book-builder-*"))
+
+
+def test_main_validates_before_replacing_existing_pdf(
+    tmp_path,
+    monkeypatch,
+    mock_book_workflow,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    output_path.parent.mkdir(parents=True)
+    output_path.write_bytes(b"Previously validated PDF")
+
+    def validate(**kwargs):
+        temporary_path = kwargs["pdf_path"]
+
+        assert temporary_path != output_path.resolve()
+
+        assert temporary_path.read_bytes() == b"Example PDF data"
+
+        assert output_path.read_bytes() == b"Previously validated PDF"
+
+        return ValidationResult()
+
+    monkeypatch.setattr(
+        "book_builder.cli.validate_generated_pdf",
+        validate,
+    )
+
+    exit_code = main([str(book_dir), "--overwrite"])
+
+    assert exit_code == 0
+
+    assert output_path.read_bytes() == b"Example PDF data"
+
+    assert not list(output_path.parent.glob(".book-builder-*"))
+
+
+def test_main_handles_publication_failure(
+    tmp_path,
+    monkeypatch,
+    capsys,
+    mock_book_workflow,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    output_path.parent.mkdir(parents=True)
+    output_path.write_bytes(b"Previously validated PDF")
+
+    monkeypatch.setattr(
+        "book_builder.cli.publish_pdf",
+        Mock(side_effect=PermissionError("Unable to replace destination.")),
+    )
+
+    exit_code = main([str(book_dir), "--overwrite"])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+
+    assert output_path.read_bytes() == b"Previously validated PDF"
+
+    assert "[ERROR] Unable to complete PDF build:" in captured.out
+
+    assert "BUILD SUCCESSFUL" not in captured.out
+
+    assert not list(output_path.parent.glob(".book-builder-*"))
+
+
+def test_main_removes_temporary_directory_after_success(
+    tmp_path,
+    mock_book_workflow,
+):
+    book_dir = tmp_path / "Books" / "MyBook"
+    output_path = book_dir / "output" / "interior.pdf"
+
+    exit_code = main([str(book_dir)])
+
+    assert exit_code == 0
+
+    assert output_path.is_file()
+
+    assert not list(output_path.parent.glob(".book-builder-*"))

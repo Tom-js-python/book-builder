@@ -306,13 +306,13 @@ class Terminal:
         elapsed_seconds: float,
     ) -> None:
         """Display information about the generated PDF."""
-        self.success("Interior PDF saved.")
+        self.success("Temporary interior PDF saved.")
         self.write()
 
         file_size_mib = file_size / BYTES_PER_MEBIBYTE
 
         fields = (
-            ("File", str(output_path)),
+            ("Temporary file", str(output_path)),
             ("File size", f"{file_size_mib:.2f} MiB"),
             ("Generation time", f"{elapsed_seconds:.2f} seconds"),
         )
@@ -573,7 +573,7 @@ class Terminal:
 
         if not successful:
             self.error("Build completed with validation errors.")
-            self.write("The generated PDF should not be used for publication.")
+            self.write("The generated PDF was not published.")
         elif total_warnings:
             self.warning("Build completed with warnings.")
         else:
@@ -581,4 +581,7 @@ class Terminal:
 
         self.write()
 
-        self.write(f"Output: {output_path}")
+        if successful:
+            self.write(f"Output: {output_path}")
+        else:
+            self.write(f"Output not replaced: {output_path}")

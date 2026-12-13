@@ -7,6 +7,7 @@ from time import perf_counter
 
 from book_builder.book import load_book
 from book_builder.image_processing import ArtworkDiagnostic
+from book_builder.output import publish_pdf, temporary_pdf_path
 from book_builder.pdf_builder import render_interior
 from book_builder.pdf_validation import validate_generated_pdf
 from book_builder.terminal import Terminal
@@ -179,81 +180,96 @@ def main(argv: Sequence[str] | None = None) -> int:
     artwork_diagnostics: list[ArtworkDiagnostic] = []
     total_pages = book.metadata.total_page_count
 
-    start_time = perf_counter()
-
     try:
-        terminal.start_progress(total_pages)
+        with temporary_pdf_path(paths.output_path) as temporary_path:
+            start_time = perf_counter()
 
-        generated_path = render_interior(
-            book=book,
-            book_dir=paths.book_dir,
-            fonts_dir=paths.fonts_dir,
-            output_path=paths.output_path,
-            on_page_complete=lambda completed: terminal.update_progress(
-                completed,
-                total_pages,
-            ),
-            on_image_placed=artwork_diagnostics.append,
-        )
+            try:
+                terminal.start_progress(total_pages)
 
-        elapsed_seconds = perf_counter() - start_time
-        file_size = generated_path.stat().st_size
+                generated_path = render_interior(
+                    book=book,
+                    book_dir=paths.book_dir,
+                    fonts_dir=paths.fonts_dir,
+                    output_path=temporary_path,
+                    on_page_complete=lambda completed: terminal.update_progress(
+                        completed,
+                        total_pages,
+                    ),
+                    on_image_placed=artwork_diagnostics.append,
+                )
 
-    except (OSError, ValueError) as exc:
-        terminal.finish_progress()
-        terminal.error(f"Unable to generate interior PDF: {exc}")
+                elapsed_seconds = perf_counter() - start_time
+                file_size = generated_path.stat().st_size
+
+            except (OSError, ValueError) as exc:
+                terminal.error(f"Unable to generate interior PDF: {exc}")
+                return 1
+
+            finally:
+                terminal.finish_progress()
+
+            terminal.generation_summary(
+                output_path=generated_path,
+                file_size=file_size,
+                elapsed_seconds=elapsed_seconds,
+            )
+
+            terminal.separator()
+
+            terminal.section(
+                3,
+                4,
+                "Artwork quality report",
+            )
+
+            terminal.artwork_report(artwork_diagnostics)
+
+            terminal.separator()
+
+            terminal.section(
+                4,
+                4,
+                "Validating generated PDF",
+            )
+
+            post_validation = validate_generated_pdf(
+                pdf_path=generated_path,
+                book=book,
+                artwork_diagnostics=artwork_diagnostics,
+            )
+
+            terminal.validation_report(
+                post_validation,
+                success_message="Post-generation validation passed.",
+                failure_message="Post-generation validation failed.",
+            )
+
+            terminal.separator()
+
+            if post_validation.is_valid:
+                publish_pdf(
+                    temporary_path=generated_path,
+                    output_path=paths.output_path,
+                    overwrite=args.overwrite,
+                )
+
+                terminal.success("Validated interior PDF published.")
+
+            terminal.build_summary(
+                output_path=paths.output_path,
+                total_pages=total_pages,
+                artwork_count=len(artwork_diagnostics),
+                file_size=file_size,
+                elapsed_seconds=elapsed_seconds,
+                pre_validation=pre_validation,
+                post_validation=post_validation,
+            )
+
+            terminal.separator()
+
+            return 0 if post_validation.is_valid else 1
+
+    except OSError as exc:
+        terminal.error(f"Unable to complete PDF build: {exc}")
         return 1
-
-    terminal.finish_progress()
-
-    terminal.generation_summary(
-        output_path=generated_path,
-        file_size=file_size,
-        elapsed_seconds=elapsed_seconds,
-    )
-
-    terminal.separator()
-
-    terminal.section(
-        3,
-        4,
-        "Artwork quality report",
-    )
-
-    terminal.artwork_report(artwork_diagnostics)
-
-    terminal.separator()
-
-    terminal.section(
-        4,
-        4,
-        "Validating generated PDF",
-    )
-
-    post_validation = validate_generated_pdf(
-        pdf_path=generated_path,
-        book=book,
-        artwork_diagnostics=artwork_diagnostics,
-    )
-
-    terminal.validation_report(
-        post_validation,
-        success_message="Post-generation validation passed.",
-        failure_message="Post-generation validation failed.",
-    )
-
-    terminal.separator()
-
-    terminal.build_summary(
-        output_path=generated_path,
-        total_pages=total_pages,
-        artwork_count=len(artwork_diagnostics),
-        file_size=file_size,
-        elapsed_seconds=elapsed_seconds,
-        pre_validation=pre_validation,
-        post_validation=post_validation,
-    )
-
-    terminal.separator()
-
-    return 0 if post_validation.is_valid else 1
