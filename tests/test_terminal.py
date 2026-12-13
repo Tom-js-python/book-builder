@@ -1,8 +1,16 @@
 from io import StringIO
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
+from book_builder.image_processing import (
+    ArtworkDiagnostic,
+    ImageDiagnostic,
+    ImagePlacement,
+    ImageResolution,
+    SvgDiagnostic,
+)
 from book_builder.models import (
     BookMetadata,
     IllustrationFormat,
@@ -48,6 +56,76 @@ def metadata():
         illustration_format=IllustrationFormat.SVG,
         illustration_printing="Single-Sided",
     )
+
+
+@pytest.fixture
+def make_svg_diagnostic():
+    """Create fictional SVG artwork diagnostics."""
+
+    def factory(
+        *,
+        filename="Image01.svg",
+        page_number=3,
+        contains_image_elements=False,
+    ):
+        return SvgDiagnostic(
+            path=Path(filename),
+            page_number=page_number,
+            placement=ImagePlacement(
+                x=36,
+                y=36,
+                width=540,
+                height=576,
+            ),
+            contains_image_elements=contains_image_elements,
+        )
+
+    return factory
+
+
+@pytest.fixture
+def make_raster_diagnostic():
+    """Create fictional raster artwork diagnostics."""
+
+    def factory(
+        *,
+        filename="ExamplePhoto.png",
+        page_number=9,
+        horizontal_ppi=300.0,
+        vertical_ppi=300.0,
+    ):
+        return ImageDiagnostic(
+            path=Path(filename),
+            page_number=page_number,
+            placement=ImagePlacement(
+                x=36,
+                y=36,
+                width=432,
+                height=216,
+            ),
+            pixel_width=round(horizontal_ppi * 6),
+            pixel_height=round(vertical_ppi * 3),
+            resolution=ImageResolution(
+                horizontal_ppi=horizontal_ppi,
+                vertical_ppi=vertical_ppi,
+            ),
+        )
+
+    return factory
+
+
+@pytest.fixture
+def build_summary_arguments(tmp_path):
+    """Provide common arguments for build summary tests."""
+    return {
+        "output_path": tmp_path / "interior.pdf",
+        "total_pages": 8,
+        "artwork_count": 4,
+        "file_size": 2 * 1024**2,
+        "elapsed_seconds": 2.5,
+        "pre_validation": ValidationResult(),
+        "post_validation": ValidationResult(),
+    }
 
 
 def test_terminal_uses_standard_output(capsys):
@@ -782,3 +860,506 @@ def test_colored_generation_summary(
     assert "\033[32m[OK] Interior PDF saved.\033[0m" in output
 
     assert "\033[2mFile size:        \033[0m1.00 MiB" in output
+
+
+def test_artwork_report_without_diagnostics():
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.artwork_report([])
+
+    output = stream.getvalue()
+
+    assert "Total artwork placements:   0" in output
+    assert "SVG illustrations:          0" in output
+    assert "Raster images:              0" in output
+
+    assert "No artwork diagnostics recorded." in output
+    assert "Raster artwork inspection" not in output
+    assert "[OK]" not in output
+
+
+def test_artwork_report_with_svg_only(
+    make_svg_diagnostic,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    diagnostics = [
+        make_svg_diagnostic(),
+        make_svg_diagnostic(
+            filename="Image02.svg",
+            page_number=5,
+        ),
+    ]
+
+    terminal.artwork_report(diagnostics)
+
+    output = stream.getvalue()
+
+    assert "Total artwork placements:   2" in output
+    assert "SVG illustrations:          2" in output
+    assert "Raster images:              0" in output
+
+    assert "SVG artwork: 100.0%" in output
+
+    assert "[OK] No image elements found in 2 SVG sources." in output
+
+    assert "Raster artwork inspection" not in output
+    assert "Minimum raster resolution" not in output
+
+
+def test_artwork_report_with_raster_only(
+    make_raster_diagnostic,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.artwork_report([make_raster_diagnostic()])
+
+    output = stream.getvalue()
+
+    assert "Total artwork placements:   1" in output
+    assert "SVG illustrations:          0" in output
+    assert "Raster images:              1" in output
+
+    assert "Raster artwork: 100.0%" in output
+
+    assert "No image elements found" not in output
+    assert "Raster artwork inspection" in output
+    assert "Page 9 - ExamplePhoto.png" in output
+
+    assert "1800 x 900" in output
+    assert "6.00 x 3.00 inches" in output
+    assert "300.0 PPI" in output
+
+    assert "[OK] Meets recommended resolution." in output
+
+
+def test_artwork_report_with_mixed_artwork(
+    make_svg_diagnostic,
+    make_raster_diagnostic,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    diagnostics = [
+        make_svg_diagnostic(),
+        make_svg_diagnostic(
+            filename="Image02.svg",
+            page_number=5,
+        ),
+        make_raster_diagnostic(),
+    ]
+
+    terminal.artwork_report(diagnostics)
+
+    output = stream.getvalue()
+
+    assert "Total artwork placements:   3" in output
+    assert "SVG illustrations:          2" in output
+    assert "Raster images:              1" in output
+
+    assert "SVG artwork: 66.7%" in output
+    assert "Raster artwork: 33.3%" in output
+
+    assert "No image elements found in 2 SVG sources." in output
+    assert "Page 9 - ExamplePhoto.png" in output
+
+
+def test_artwork_report_with_svg_image_elements(
+    make_svg_diagnostic,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    diagnostics = [
+        make_svg_diagnostic(),
+        make_svg_diagnostic(
+            filename="Image02.svg",
+            page_number=5,
+            contains_image_elements=True,
+        ),
+    ]
+
+    terminal.artwork_report(diagnostics)
+
+    output = stream.getvalue()
+
+    assert "[WARNING] 1 of 2 SVG sources contain image elements." in output
+
+    assert "Page 5 - Image02.svg" in output
+    assert "Page 3 - Image01.svg" not in output
+
+    assert "No image elements found" not in output
+
+
+def test_artwork_report_with_multiple_svg_warnings(
+    make_svg_diagnostic,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    diagnostics = [
+        make_svg_diagnostic(
+            contains_image_elements=True,
+        ),
+        make_svg_diagnostic(
+            filename="Image02.svg",
+            page_number=5,
+            contains_image_elements=True,
+        ),
+    ]
+
+    terminal.artwork_report(diagnostics)
+
+    output = stream.getvalue()
+
+    assert "[WARNING] 2 of 2 SVG sources contain image elements." in output
+
+    assert "Page 3 - Image01.svg" in output
+    assert "Page 5 - Image02.svg" in output
+
+
+@pytest.mark.parametrize(
+    ("horizontal_ppi", "vertical_ppi"),
+    [
+        (300.0, 300.0),
+        (450.0, 450.0),
+        (600.0, 300.0),
+        (300.0, 600.0),
+    ],
+)
+def test_artwork_report_with_sufficient_resolution(
+    make_raster_diagnostic,
+    horizontal_ppi,
+    vertical_ppi,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.artwork_report(
+        [
+            make_raster_diagnostic(
+                horizontal_ppi=horizontal_ppi,
+                vertical_ppi=vertical_ppi,
+            )
+        ]
+    )
+
+    output = stream.getvalue()
+
+    assert "[OK] Meets recommended resolution." in output
+    assert "[WARNING]" not in output
+
+
+@pytest.mark.parametrize(
+    ("horizontal_ppi", "vertical_ppi"),
+    [
+        (150.0, 150.0),
+        (248.3, 248.3),
+        (200.0, 400.0),
+        (400.0, 200.0),
+        (299.5, 300.0),
+    ],
+)
+def test_artwork_report_with_insufficient_resolution(
+    make_raster_diagnostic,
+    horizontal_ppi,
+    vertical_ppi,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.artwork_report(
+        [
+            make_raster_diagnostic(
+                horizontal_ppi=horizontal_ppi,
+                vertical_ppi=vertical_ppi,
+            )
+        ]
+    )
+
+    output = stream.getvalue()
+
+    expected_ppi = min(horizontal_ppi, vertical_ppi)
+
+    assert f"{expected_ppi:.1f} PPI" in output
+
+    assert "[WARNING] Below recommended resolution." in output
+
+    assert "Meets recommended resolution." not in output
+
+
+def test_artwork_report_resolution_statistics(
+    make_raster_diagnostic,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    diagnostics = [
+        make_raster_diagnostic(
+            filename="Photo01.png",
+            horizontal_ppi=150.0,
+            vertical_ppi=200.0,
+        ),
+        make_raster_diagnostic(
+            filename="Photo02.png",
+            horizontal_ppi=300.0,
+            vertical_ppi=300.0,
+        ),
+        make_raster_diagnostic(
+            filename="Photo03.png",
+            horizontal_ppi=450.0,
+            vertical_ppi=500.0,
+        ),
+    ]
+
+    terminal.artwork_report(diagnostics)
+
+    output = stream.getvalue()
+
+    assert f"{'Minimum raster resolution:':<28}150.0 PPI" in output
+
+    assert f"{'Maximum raster resolution:':<28}450.0 PPI" in output
+
+    assert f"{'Mean raster resolution:':<28}300.0 PPI" in output
+
+    assert output.count("[WARNING] Below recommended resolution.") == 1
+
+    assert output.count("[OK] Meets recommended resolution.") == 2
+
+
+def test_artwork_report_with_unclassified_artwork():
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    diagnostic = ArtworkDiagnostic(
+        path=Path("UnknownArtwork.dat"),
+        page_number=3,
+        placement=ImagePlacement(
+            x=36,
+            y=36,
+            width=100,
+            height=100,
+        ),
+    )
+
+    terminal.artwork_report([diagnostic])
+
+    output = stream.getvalue()
+
+    assert f"{'Unclassified artwork:':<28}1" in output
+
+    assert "No artwork diagnostics recorded." not in output
+    assert "Raster artwork inspection" not in output
+    assert "No image elements found" not in output
+
+
+def test_colored_artwork_report(
+    interactive_stream,
+    make_svg_diagnostic,
+    make_raster_diagnostic,
+):
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.artwork_report(
+        [
+            make_svg_diagnostic(),
+            make_raster_diagnostic(
+                horizontal_ppi=200.0,
+                vertical_ppi=200.0,
+            ),
+        ]
+    )
+
+    output = interactive_stream.getvalue()
+
+    assert "\033[32m[OK] No image elements found in 1 SVG sources.\033[0m" in output
+
+    assert "\033[33m[WARNING] Below recommended resolution.\033[0m" in output
+
+    assert "\033[1mRaster artwork inspection\033[0m" in output
+
+
+def test_build_summary_without_issues(
+    build_summary_arguments,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    terminal.build_summary(**build_summary_arguments)
+
+    output = stream.getvalue()
+
+    assert "BUILD SUCCESSFUL" in output
+    assert "Interior PDF generated and validated." in output
+
+    assert f"{'Expected pages:':<28}8" in output
+    assert f"{'Artwork placements:':<28}4" in output
+    assert f"{'File size:':<28}2.00 MiB" in output
+
+    assert f"{'Generation time:':<28}2.50 seconds" in output
+
+    assert f"{'Total warnings:':<28}0" in output
+    assert f"{'Total errors:':<28}0" in output
+
+    assert "[OK] Build completed without warnings." in output
+
+    assert f"Output: {build_summary_arguments['output_path']}" in output
+
+    assert "BUILD FAILED" not in output
+
+
+@pytest.mark.parametrize(
+    ("pre_count", "post_count"),
+    [
+        (1, 0),
+        (0, 1),
+        (1, 1),
+        (2, 3),
+    ],
+)
+def test_build_summary_with_warnings(
+    build_summary_arguments,
+    pre_count,
+    post_count,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    pre_validation = build_summary_arguments["pre_validation"]
+
+    post_validation = build_summary_arguments["post_validation"]
+
+    for index in range(pre_count):
+        pre_validation.add_warning(f"Pre-generation warning {index}.")
+
+    for index in range(post_count):
+        post_validation.add_warning(f"Post-generation warning {index}.")
+
+    terminal.build_summary(**build_summary_arguments)
+
+    output = stream.getvalue()
+
+    assert "BUILD SUCCESSFUL" in output
+
+    assert f"{'Pre-generation warnings:':<28}{pre_count}" in output
+
+    assert f"{'Post-generation warnings:':<28}{post_count}" in output
+
+    assert f"{'Total warnings:':<28}{pre_count + post_count}" in output
+
+    assert f"{'Total errors:':<28}0" in output
+
+    assert "[WARNING] Build completed with warnings." in output
+
+    assert "Build completed without warnings." not in output
+
+
+@pytest.mark.parametrize(
+    ("pre_count", "post_count"),
+    [
+        (1, 0),
+        (0, 1),
+        (1, 1),
+        (2, 3),
+    ],
+)
+def test_build_summary_with_errors(
+    build_summary_arguments,
+    pre_count,
+    post_count,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    pre_validation = build_summary_arguments["pre_validation"]
+
+    post_validation = build_summary_arguments["post_validation"]
+
+    for index in range(pre_count):
+        pre_validation.add_error(f"Pre-generation error {index}.")
+
+    for index in range(post_count):
+        post_validation.add_error(f"Post-generation error {index}.")
+
+    terminal.build_summary(**build_summary_arguments)
+
+    output = stream.getvalue()
+
+    assert "BUILD FAILED" in output
+    assert "Interior PDF did not pass validation." in output
+
+    assert f"{'Total errors:':<28}{pre_count + post_count}" in output
+
+    assert "[ERROR] Build completed with validation errors." in output
+
+    assert "The generated PDF should not be used for publication." in output
+
+    assert "BUILD SUCCESSFUL" not in output
+
+
+def test_build_summary_with_errors_and_warnings(
+    build_summary_arguments,
+):
+    stream = StringIO()
+    terminal = Terminal(stream=stream)
+
+    pre_validation = build_summary_arguments["pre_validation"]
+
+    post_validation = build_summary_arguments["post_validation"]
+
+    pre_validation.add_warning("ISBN not assigned.")
+    post_validation.add_warning("Low raster resolution.")
+    post_validation.add_error("Incorrect page count.")
+
+    terminal.build_summary(**build_summary_arguments)
+
+    output = stream.getvalue()
+
+    assert "BUILD FAILED" in output
+
+    assert f"{'Total warnings:':<28}2" in output
+    assert f"{'Total errors:':<28}1" in output
+
+    assert "Build completed with validation errors." in output
+
+
+def test_colored_successful_build_summary(
+    interactive_stream,
+    build_summary_arguments,
+):
+    terminal = Terminal(stream=interactive_stream)
+
+    terminal.build_summary(**build_summary_arguments)
+
+    output = interactive_stream.getvalue()
+
+    assert "\033[1m\033[32mBUILD SUCCESSFUL\033[0m" in output
+
+    assert f"\033[32m{'Total warnings:':<28}0\033[0m" in output
+
+    assert f"\033[32m{'Total errors:':<28}0\033[0m" in output
+
+
+def test_colored_failed_build_summary(
+    interactive_stream,
+    build_summary_arguments,
+):
+    terminal = Terminal(stream=interactive_stream)
+
+    post_validation = build_summary_arguments["post_validation"]
+
+    post_validation.add_warning("Low raster resolution.")
+    post_validation.add_error("Incorrect page count.")
+
+    terminal.build_summary(**build_summary_arguments)
+
+    output = interactive_stream.getvalue()
+
+    assert "\033[1m\033[31mBUILD FAILED\033[0m" in output
+
+    assert f"\033[33m{'Total warnings:':<28}1\033[0m" in output
+
+    assert f"\033[31m{'Total errors:':<28}1\033[0m" in output

@@ -8,6 +8,7 @@ from time import perf_counter
 from book_builder.book import load_book
 from book_builder.image_processing import ArtworkDiagnostic
 from book_builder.pdf_builder import render_interior
+from book_builder.pdf_validation import validate_generated_pdf
 from book_builder.terminal import Terminal
 from book_builder.validation import validate_book
 
@@ -143,21 +144,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         "Validating book",
     )
 
-    result = validate_book(
+    pre_validation = validate_book(
         book=book,
         book_dir=paths.book_dir,
         fonts_dir=paths.fonts_dir,
     )
 
     terminal.validation_report(
-        result,
+        pre_validation,
         success_message="Pre-generation validation passed.",
         failure_message="Pre-generation validation failed.",
     )
 
     terminal.separator()
 
-    if not result.is_valid:
+    if not pre_validation.is_valid:
         return 1
 
     if paths.output_path.suffix.lower() != ".pdf":
@@ -213,4 +214,46 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     terminal.separator()
 
-    return 0
+    terminal.section(
+        3,
+        4,
+        "Artwork quality report",
+    )
+
+    terminal.artwork_report(artwork_diagnostics)
+
+    terminal.separator()
+
+    terminal.section(
+        4,
+        4,
+        "Validating generated PDF",
+    )
+
+    post_validation = validate_generated_pdf(
+        pdf_path=generated_path,
+        book=book,
+        artwork_diagnostics=artwork_diagnostics,
+    )
+
+    terminal.validation_report(
+        post_validation,
+        success_message="Post-generation validation passed.",
+        failure_message="Post-generation validation failed.",
+    )
+
+    terminal.separator()
+
+    terminal.build_summary(
+        output_path=generated_path,
+        total_pages=total_pages,
+        artwork_count=len(artwork_diagnostics),
+        file_size=file_size,
+        elapsed_seconds=elapsed_seconds,
+        pre_validation=pre_validation,
+        post_validation=post_validation,
+    )
+
+    terminal.separator()
+
+    return 0 if post_validation.is_valid else 1

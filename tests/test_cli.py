@@ -11,6 +11,12 @@ from book_builder.cli import (
     main,
     resolve_paths,
 )
+from book_builder.image_processing import (
+    ImageDiagnostic,
+    ImagePlacement,
+    ImageResolution,
+    SvgDiagnostic,
+)
 from book_builder.models import (
     Book,
     BookMetadata,
@@ -87,7 +93,30 @@ def mock_book_workflow(monkeypatch):
         Mock(side_effect=mock_render_interior),
     )
 
+    monkeypatch.setattr(
+        "book_builder.cli.validate_generated_pdf",
+        Mock(return_value=ValidationResult()),
+    )
+
     return book, result, mock_load, mock_validate
+
+
+@pytest.fixture
+def mock_post_validation(
+    monkeypatch,
+    mock_book_workflow,
+):
+    """Provide a configurable post-generation validation result."""
+    result = ValidationResult()
+
+    mock_validate = Mock(return_value=result)
+
+    monkeypatch.setattr(
+        "book_builder.cli.validate_generated_pdf",
+        mock_validate,
+    )
+
+    return result, mock_validate
 
 
 def test_create_parser_program_name():
@@ -426,6 +455,13 @@ def test_main_with_default_paths(
 
     assert "[OK] Interior PDF saved." in captured.out
     assert "[2/4] GENERATING INTERIOR" in captured.out
+    assert "[3/4] ARTWORK QUALITY REPORT" in captured.out
+    assert "[4/4] VALIDATING GENERATED PDF" in captured.out
+
+    assert "[OK] Post-generation validation passed." in captured.out
+
+    assert "BUILD SUCCESSFUL" in captured.out
+
     assert captured.err == ""
 
     mock_load.assert_called_once_with(book_dir.resolve())
@@ -765,7 +801,17 @@ def test_main_rendering_workflow(
     book_dir = tmp_path / "Books" / "MyBook"
     output_path = book_dir / "output" / "interior.pdf"
 
-    diagnostic = Mock()
+    diagnostic = SvgDiagnostic(
+        path=Path("Image01.svg"),
+        page_number=3,
+        placement=ImagePlacement(
+            x=36,
+            y=36,
+            width=540,
+            height=576,
+        ),
+        contains_image_elements=False,
+    )
 
     def render(**kwargs):
         assert kwargs["book"] is book
@@ -910,3 +956,170 @@ def test_main_with_missing_generated_file(
 
     assert "Unable to generate interior PDF:" in captured.out
     assert "[OK] Interior PDF saved." not in captured.out
+
+
+def test_main_passes_artwork_diagnostics_to_validation(
+    tmp_path,
+    monkeypatch,
+    capsys,
+    mock_book_workflow,
+    mock_post_validation,
+):
+    book, _, _, _ = mock_book_workflow
+    _, mock_validate = mock_post_validation
+
+    book_dir = tmp_path / "Books" / "MyBook"
+
+    svg_diagnostic = SvgDiagnostic(
+        path=Path("Image01.svg"),
+        page_number=3,
+        placement=ImagePlacement(
+            x=36,
+            y=36,
+            width=540,
+            height=576,
+        ),
+        contains_image_elements=False,
+    )
+
+    raster_diagnostic = ImageDiagnostic(
+        path=Path("ExamplePhoto.png"),
+        page_number=7,
+        placement=ImagePlacement(
+            x=36,
+            y=36,
+            width=432,
+            height=216,
+        ),
+        pixel_width=1800,
+        pixel_height=900,
+        resolution=ImageResolution(
+            horizontal_ppi=300.0,
+            vertical_ppi=300.0,
+        ),
+    )
+
+    def render(**kwargs):
+        kwargs["on_image_placed"](svg_diagnostic)
+        kwargs["on_image_placed"](raster_diagnostic)
+
+        for page_number in range(1, 9):
+            kwargs["on_page_complete"](page_number)
+
+        output_path = kwargs["output_path"]
+
+        output_path.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        output_path.write_bytes(b"Example PDF data")
+
+        return output_path
+
+    monkeypatch.setattr(
+        "book_builder.cli.render_interior",
+        render,
+    )
+
+    exit_code = main([str(book_dir)])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+
+    mock_validate.assert_called_once_with(
+        pdf_path=book_dir.resolve() / "output" / "interior.pdf",
+        book=book,
+        artwork_diagnostics=[
+            svg_diagnostic,
+            raster_diagnostic,
+        ],
+    )
+
+    assert f"{'Total artwork placements:':<28}2" in captured.out
+
+    assert "SVG artwork: 50.0%" in captured.out
+    assert "Raster artwork: 50.0%" in captured.out
+
+    assert "Page 7 - ExamplePhoto.png" in captured.out
+
+    assert f"{'Artwork placements:':<28}2" in captured.out
+
+    assert "BUILD SUCCESSFUL" in captured.out
+
+
+def test_main_skips_post_validation_after_pre_validation_error(
+    tmp_path,
+    capsys,
+    mock_book_workflow,
+    mock_post_validation,
+):
+    _, pre_validation, _, _ = mock_book_workflow
+    _, mock_validate = mock_post_validation
+
+    pre_validation.add_error("Missing illustration.")
+
+    exit_code = main([str(tmp_path / "Books" / "MyBook")])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+
+    mock_validate.assert_not_called()
+
+    assert "[3/4] ARTWORK QUALITY REPORT" not in captured.out
+    assert "[4/4] VALIDATING GENERATED PDF" not in captured.out
+    assert "BUILD SUCCESSFUL" not in captured.out
+
+
+def test_main_skips_post_validation_after_rendering_error(
+    tmp_path,
+    monkeypatch,
+    capsys,
+    mock_post_validation,
+):
+    _, mock_validate = mock_post_validation
+
+    monkeypatch.setattr(
+        "book_builder.cli.render_interior",
+        Mock(side_effect=OSError("Unable to save PDF.")),
+    )
+
+    exit_code = main([str(tmp_path / "Books" / "MyBook")])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+
+    mock_validate.assert_not_called()
+
+    assert "[3/4] ARTWORK QUALITY REPORT" not in captured.out
+    assert "[4/4] VALIDATING GENERATED PDF" not in captured.out
+    assert "BUILD SUCCESSFUL" not in captured.out
+
+
+def test_main_reports_build_stages_in_order(
+    tmp_path,
+    capsys,
+    mock_book_workflow,
+):
+    exit_code = main([str(tmp_path / "Books" / "MyBook")])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+
+    expected_messages = [
+        "[1/4] VALIDATING BOOK",
+        "[2/4] GENERATING INTERIOR",
+        "[OK] Interior PDF saved.",
+        "[3/4] ARTWORK QUALITY REPORT",
+        "[4/4] VALIDATING GENERATED PDF",
+        "[OK] Post-generation validation passed.",
+        "BUILD SUCCESSFUL",
+    ]
+
+    positions = [captured.out.index(message) for message in expected_messages]
+
+    assert positions == sorted(positions)
