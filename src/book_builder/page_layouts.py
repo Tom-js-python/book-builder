@@ -320,9 +320,9 @@ def draw_meet_the_cats_page(
     body_font_size = 18
     caption_font_size = 12
 
-    heading_gap = 48
+    heading_gap = 24
     caption_gap = 8
-    body_gap = 36
+    body_gap = 18
     paragraph_spacing = 14
 
     placement: ImagePlacement | None = None
