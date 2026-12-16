@@ -695,16 +695,16 @@ def test_draw_meet_the_cats_page(
             720,
         )
 
-    heading.drawOn.assert_called_once_with(
-        canvas,
-        36,
-        pytest.approx(605.6),
-    )
+        heading.drawOn.assert_called_once_with(
+            canvas,
+            36,
+            pytest.approx(584.6),
+        )
 
     canvas.drawImage.assert_called_once_with(
         mock_reader.return_value,
         36,
-        pytest.approx(287.6),
+        pytest.approx(290.6),
         width=540,
         height=270,
     )
@@ -712,25 +712,25 @@ def test_draw_meet_the_cats_page(
     caption.drawOn.assert_called_once_with(
         canvas,
         36,
-        pytest.approx(265.2),
+        pytest.approx(268.2),
     )
 
     paragraph_one.drawOn.assert_called_once_with(
         canvas,
         36,
-        pytest.approx(186),
+        pytest.approx(207),
     )
 
     paragraph_two.drawOn.assert_called_once_with(
         canvas,
         36,
-        pytest.approx(150.4),
+        pytest.approx(171.4),
     )
 
     assert isinstance(result, ImagePlacement)
 
     assert result.x == pytest.approx(36)
-    assert result.y == pytest.approx(287.6)
+    assert result.y == pytest.approx(290.6)
     assert result.width == pytest.approx(540)
     assert result.height == pytest.approx(270)
 
@@ -777,19 +777,19 @@ def test_draw_meet_the_cats_page_without_photo(
     heading.drawOn.assert_called_once_with(
         canvas,
         36,
-        pytest.approx(441.4),
+        pytest.approx(429.4),
     )
 
     paragraph_one.drawOn.assert_called_once_with(
         canvas,
         36,
-        pytest.approx(350.2),
+        pytest.approx(362.2),
     )
 
     paragraph_two.drawOn.assert_called_once_with(
         canvas,
         36,
-        pytest.approx(314.6),
+        pytest.approx(326.6),
     )
 
     assert result is None
@@ -898,10 +898,10 @@ def test_meet_the_cats_insufficient_photo_space(
     heading.wrap.return_value = (540, 36)
 
     paragraph_one = Mock()
-    paragraph_one.wrap.return_value = (540, 293)
+    paragraph_one.wrap.return_value = (540, 314)
 
     paragraph_two = Mock()
-    paragraph_two.wrap.return_value = (540, 293)
+    paragraph_two.wrap.return_value = (540, 314)
 
     with (
         patch("book_builder.page_layouts.create_centered_paragraph") as mock_create,

@@ -2,13 +2,13 @@ from unittest.mock import patch
 from xml.etree.ElementTree import ParseError
 
 import pytest
+from PIL import Image
+
 from book_builder.artwork_diagnostics import (
     create_artwork_diagnostic,
     create_svg_diagnostic,
     svg_contains_image_elements,
 )
-from PIL import Image
-
 from book_builder.image_processing import (
     ArtworkDiagnostic,
     ImageDiagnostic,
